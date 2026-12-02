@@ -64,6 +64,10 @@ gpu = [
 gpu-pre-turing = [
     "torch==2.11.0+cu126",
 ]
+# reading the models of DeLFT 0.4.x, whose weights are in HDF5
+tensorflow-models = [
+    "h5py>=3.11",
+]
 dev = [
     "pytest",
     "bump-my-version",
@@ -71,6 +75,7 @@ dev = [
     "ruff<0.17.0",
     "onnx",
     "onnxruntime",
+    "h5py>=3.11",
 ]
 
 [project.urls]

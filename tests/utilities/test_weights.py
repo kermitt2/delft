@@ -9,8 +9,8 @@ from delft.utilities.weights import (
     find_fold_weight_file,
     find_weight_file,
     fold_weight_file,
+    is_tensorflow_model,
     load_weights,
-    refuse_tensorflow_model,
     save_weights,
 )
 
@@ -226,17 +226,25 @@ class TestFindFoldWeightFile:
 
 
 class TestModelsOfTensorFlow:
-    """DeLFT 0.x saved its models with TensorFlow weights, which 1.x cannot load: it says so."""
+    """DeLFT 0.x saved its models with the weights of Keras, which 1.x reads when the model has no others."""
 
-    @pytest.mark.parametrize("load", [find_weight_file, lambda path, name: refuse_tensorflow_model(path)])
-    def test_a_model_with_tensorflow_weights_only_is_refused(self, tmp_path, load):
+    def test_the_keras_weights_are_those_of_a_model_with_no_others(self, tmp_path):
         (tmp_path / "config.json").write_text("{}")
         (tmp_path / TENSORFLOW_WEIGHT_FILE_NAME).write_bytes(b"\x89HDF")
-        with pytest.raises(ValueError, match="TensorFlow"):
-            load(str(tmp_path), "model.safetensors")
+        assert is_tensorflow_model(str(tmp_path))
+        assert find_weight_file(str(tmp_path), "model.safetensors") == str(tmp_path / TENSORFLOW_WEIGHT_FILE_NAME)
 
-    def test_a_model_with_weights_of_delft_1_too_is_loaded(self, tmp_path):
+    def test_the_weights_of_delft_1_are_preferred(self, tmp_path):
         (tmp_path / TENSORFLOW_WEIGHT_FILE_NAME).write_bytes(b"\x89HDF")
         (tmp_path / "model_weights.pt").write_bytes(b"")
+        assert not is_tensorflow_model(str(tmp_path))
         assert find_weight_file(str(tmp_path), "model.safetensors") == str(tmp_path / "model_weights.pt")
-        refuse_tensorflow_model(str(tmp_path))
+
+    def test_the_keras_weights_of_a_fold(self, tmp_path):
+        (tmp_path / "model1_weights.hdf5").write_bytes(b"\x89HDF")
+        assert is_tensorflow_model(str(tmp_path))
+        assert find_fold_weight_file(str(tmp_path), 1) == str(tmp_path / "model1_weights.hdf5")
+
+    def test_a_directory_without_weights_is_no_model_of_tensorflow(self, tmp_path):
+        assert not is_tensorflow_model(str(tmp_path))
+        assert not is_tensorflow_model(str(tmp_path / "no-such-model"))

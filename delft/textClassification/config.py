@@ -50,6 +50,9 @@ class ModelConfig(object):
 
         self.transformer_name = transformer_name
         self.set_default_transformer()
+        # set for a "bert" classifier trained by DeLFT 0.x, whose head was another one: see
+        # delft.textClassification.models.bert
+        self.tensorflow_head = False
 
         # the features channel, see delft.textClassification.features: use_features is set
         # when training with features, and the maps are what the preprocessor learned then

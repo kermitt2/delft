@@ -37,6 +37,7 @@ from delft.sequenceLabelling.windows import join_scored_windows
 from delft.utilities.cuda_setup import configure_cudnn_for_device, validate_device_arch_compatibility
 from delft.utilities.Embeddings import Embeddings, load_resource_registry
 from delft.utilities.hub_models import fetch_model, is_remote, resolve_model
+from delft.utilities.keras_weights import prepare_config
 from delft.utilities.misc import print_parameters, to_wandb_table
 from delft.utilities.numpy import concatenate_or_none
 from delft.utilities.transformer_models import save_transformer_files
@@ -45,8 +46,8 @@ from delft.utilities.Utilities import pick_device
 from delft.utilities.weights import (
     SAFETENSORS_WEIGHT_FILE_NAME,
     find_weight_file,
+    is_tensorflow_model,
     load_weights,
-    refuse_tensorflow_model,
     remove_other_weights,
     save_weights,
 )
@@ -973,8 +974,10 @@ class Sequence(object):
         self._load_from_directory(model_path, weight_file)
 
     def _load_from_directory(self, model_path, weight_file=SAFETENSORS_WEIGHT_FILE_NAME):
-        refuse_tensorflow_model(model_path)
         self.model_config = ModelConfig.load(os.path.join(model_path, CONFIG_FILE_NAME))
+        if is_tensorflow_model(model_path):
+            # a model of DeLFT 0.x, read from its Keras weights
+            prepare_config(self.model_config)
         if self.window_stride is not None:
             self.model_config.window_stride = self.window_stride
         # a saved model is a single one, the best fold of an n-fold training: the number of folds it was

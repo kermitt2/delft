@@ -1,0 +1,57 @@
+{
+    "padding": true,
+    "return_lengths": true,
+    "return_word_embeddings": true,
+    "return_casing": false,
+    "return_features": true,
+    "return_chars": true,
+    "return_bert_embeddings": false,
+    "vocab_char": {
+        "<PAD>": 0,
+        "<UNK>": 1,
+        "a": 2,
+        "b": 3,
+        "c": 4,
+        "d": 5,
+        "e": 6,
+        "f": 7,
+        "g": 8,
+        "h": 9,
+        "i": 10,
+        "j": 11
+    },
+    "vocab_tag": {
+        "<PAD>": 0,
+        "B-a": 1,
+        "I-a": 2,
+        "B-b": 3,
+        "O": 4
+    },
+    "vocab_case": [
+        "<PAD>",
+        "numeric",
+        "allLower",
+        "allUpper",
+        "initialUpper",
+        "other",
+        "mainly_numeric",
+        "contains_digit"
+    ],
+    "max_char_length": 7,
+    "feature_preprocessor": {
+        "features_vocabulary_size": 4,
+        "features_indices": [
+            0,
+            1,
+            2
+        ],
+        "features_map_to_index": {}
+    },
+    "indice_tag": {
+        "0": "<PAD>",
+        "1": "B-a",
+        "2": "I-a",
+        "3": "B-b",
+        "4": "O"
+    }
+}

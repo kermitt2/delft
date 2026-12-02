@@ -174,7 +174,11 @@ class BaseTextClassifier(nn.Module):
         """
         with torch.no_grad():
             outputs = self.forward(inputs)
-            return torch.sigmoid(outputs["logits"])
+            return self.probabilities(outputs["logits"])
+
+    def probabilities(self, logits: torch.Tensor) -> torch.Tensor:
+        """The probabilities of the classes from the scores the model gives them: each class on its own."""
+        return torch.sigmoid(logits)
 
     def save(self, filepath: str):
         """Save model weights."""
@@ -761,29 +765,48 @@ class bert(BaseTextClassifier):
 
         self.loss_fn = nn.BCEWithLogitsLoss()
 
+        # A model trained by DeLFT 0.x, with TensorFlow, which is read as it was trained: its
+        # classifier takes the pooled output of the transformer (the first token through the
+        # dense layer of the pooler) instead of the first token itself, its transformer was
+        # given no attention mask and attends the padding of the text, and the scores of the
+        # classes go through a softmax.
+        self.tensorflow_head = bool(getattr(model_config, "tensorflow_head", False))
+
     def forward(
         self, inputs: Dict[str, torch.Tensor], labels: Optional[torch.Tensor] = None
     ) -> Dict[str, torch.Tensor]:
         inputs, features = self.split_inputs(inputs)
         input_ids = inputs["input_ids"]
-        attention_mask = inputs.get("attention_mask", None)
+        attention_mask = None if self.tensorflow_head else inputs.get("attention_mask", None)
         transformer_args = {"attention_mask": attention_mask}
         if self.accepts_token_type_ids and inputs.get("token_type_ids") is not None:
             transformer_args["token_type_ids"] = inputs["token_type_ids"]
 
         outputs = self.transformer(input_ids, **transformer_args)
 
-        # Use CLS token representation
-        pooled = outputs.last_hidden_state[:, 0, :]
+        if self.tensorflow_head:
+            pooled = outputs.pooler_output
+        else:
+            # Use CLS token representation
+            pooled = outputs.last_hidden_state[:, 0, :]
         pooled = self.dropout(pooled)
         pooled = self.join_features(pooled, features)
         logits = self.classifier(pooled)
 
         result = {"logits": logits}
         if labels is not None:
-            loss = self.loss_fn(logits, labels.float())
+            if self.tensorflow_head:
+                # the loss of 0.x, which continues the training of such a model
+                loss = F.binary_cross_entropy(self.probabilities(logits), labels.float())
+            else:
+                loss = self.loss_fn(logits, labels.float())
             result["loss"] = loss
         return result
+
+    def probabilities(self, logits: torch.Tensor) -> torch.Tensor:
+        if self.tensorflow_head:
+            return torch.softmax(logits, dim=-1)
+        return super().probabilities(logits)
 
 
 # Model registry

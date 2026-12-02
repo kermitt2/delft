@@ -1,17 +1,21 @@
 """
-Weight files of the models, in either of two formats told apart by the file extension:
+Weight files of the models, in one of three formats told apart by the file extension:
 
 - safetensors (``model.safetensors``), the format written by default. It holds tensors
   and nothing else;
 - a pickled torch state dict (``model_weights.pt``, ``model_weights.pth`` for text
   classification), the format DeLFT wrote up to 1.1.0. Unpickling a file runs whatever
-  code it contains, which is why the Hugging Face Hub flags such weights as unsafe.
+  code it contains, which is why the Hugging Face Hub flags such weights as unsafe;
+- the HDF5 of Keras (``model_weights.hdf5``), the format of DeLFT 0.x, which trained with
+  TensorFlow. It is read, see ``delft.utilities.keras_weights``, and never written.
 """
 
 import os
 import re
 
 import torch
+
+from delft.utilities.keras_weights import is_keras_weights, load_keras_weights
 
 SAFETENSORS_WEIGHT_FILE_NAME = "model.safetensors"
 SAFETENSORS_EXTENSION = ".safetensors"
@@ -28,6 +32,8 @@ WEIGHT_FILE_NAMES = (SAFETENSORS_WEIGHT_FILE_NAME, "model_weights.pt", "model_we
 PICKLED_WEIGHTS_EXTENSIONS = (".pt", ".pth")
 # the weights of the models of DeLFT 0.x, which used TensorFlow
 TENSORFLOW_WEIGHT_FILE_NAME = "model_weights.hdf5"
+# those of the model of a fold of a text classifier of DeLFT 0.x
+TENSORFLOW_FOLD_WEIGHT_FILE_NAME = "model{fold}_weights.hdf5"
 
 # the weights of the model of a fold, of a text classifier trained over several folds
 FOLD_WEIGHT_FILE_PATTERN = re.compile(r"(?P<stem>.+)_fold(?P<fold>\d+)(?P<extension>\.[A-Za-z]+)")
@@ -87,7 +93,10 @@ def remove_other_weights(model_path, weight_file):
 
 
 def load_weights(model, path, device=None):
-    """Load into ``model`` the weights saved at ``path`` by ``save_weights``."""
+    """Load into ``model`` the weights saved at ``path`` by ``save_weights``, or by DeLFT 0.x."""
+    if is_keras_weights(path):
+        load_keras_weights(model, path, device=device)
+        return
     if is_safetensors(path):
         from safetensors.torch import load_file
 
@@ -116,23 +125,25 @@ def load_weights(model, path, device=None):
         )
 
 
-def refuse_tensorflow_model(model_path):
-    """Fails on a model of DeLFT 0.x, which has TensorFlow weights only: DeLFT 1.x cannot load it."""
-    if not os.path.isdir(model_path) or not os.path.isfile(os.path.join(model_path, TENSORFLOW_WEIGHT_FILE_NAME)):
-        return
-    if any(name.endswith((SAFETENSORS_EXTENSION, *PICKLED_WEIGHTS_EXTENSIONS)) for name in os.listdir(model_path)):
-        return
-    raise ValueError(
-        f"{model_path} holds a model of DeLFT 0.x, trained with TensorFlow ({TENSORFLOW_WEIGHT_FILE_NAME}), "
-        "which DeLFT 1.x cannot load: train it again"
-    )
+def is_tensorflow_model(model_path):
+    """
+    Whether the directory ``model_path`` holds a model of DeLFT 0.x, trained with TensorFlow,
+    and no weights of DeLFT 1.x: such a model is read from its Keras weights.
+    """
+    if not os.path.isdir(model_path):
+        return False
+    names = os.listdir(model_path)
+    if any(name.endswith((SAFETENSORS_EXTENSION, *PICKLED_WEIGHTS_EXTENSIONS)) for name in names):
+        return False
+    return any(is_keras_weights(name) for name in names)
 
 
 def find_weight_file(model_path, weight_file):
     """
     Path of the weights of the model in the directory ``model_path``: ``weight_file``
     when it is there, else the weights in the other format, so that a model loads the
-    same whichever format it was saved or published in.
+    same whichever format it was saved or published in. A model of DeLFT 0.x has Keras
+    weights only, which are then the ones returned.
     """
     requested = os.path.join(model_path, weight_file)
     if os.path.isfile(requested) or not os.path.isdir(model_path):
@@ -149,7 +160,9 @@ def find_weight_file(model_path, weight_file):
         if os.path.isfile(path):
             return path
 
-    refuse_tensorflow_model(model_path)
+    tensorflow = os.path.join(model_path, TENSORFLOW_WEIGHT_FILE_NAME)
+    if os.path.isfile(tensorflow):
+        return tensorflow
     # let the caller fail on the file it asked for
     return requested
 
@@ -159,7 +172,8 @@ def find_fold_weight_file(model_path, fold_id, weight_file=SAFETENSORS_WEIGHT_FI
     Path of the weights of the model of fold ``fold_id`` in the directory ``model_path``:
     those named after ``weight_file`` when they are there, else those named after
     another name the wrappers give to weights, else pickled weights of that fold under
-    any name. As ``find_weight_file``, for a model trained over several folds.
+    any name, else the Keras weights DeLFT 0.x saved for that fold. As
+    ``find_weight_file``, for a model trained over several folds.
     """
     requested = os.path.join(model_path, fold_weight_file(weight_file, fold_id))
     if os.path.isfile(requested) or not os.path.isdir(model_path):
@@ -170,6 +184,7 @@ def find_fold_weight_file(model_path, fold_id, weight_file=SAFETENSORS_WEIGHT_FI
         match = FOLD_WEIGHT_FILE_PATTERN.fullmatch(name)
         if match is not None and int(match.group("fold")) == fold_id and name.endswith(PICKLED_WEIGHTS_EXTENSIONS):
             candidates.append(name)
+    candidates.append(TENSORFLOW_FOLD_WEIGHT_FILE_NAME.format(fold=fold_id))
 
     for candidate in candidates:
         path = os.path.join(model_path, candidate)
