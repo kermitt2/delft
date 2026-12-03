@@ -94,6 +94,33 @@ class TestClassifier:
         # a word the training texts did not have is the unknown word, not an error
         assert loaded.predict(["never seen work"], output_format="array").shape == (1, 2)
 
+    def test_the_json_gives_the_score_of_every_class(self, tmp_path, monkeypatch):
+        """It gave the best class only: GROBID, which reads the score of a class under
+        its name as DeLFT 0.4.x wrote it, found none and left every text undecided."""
+        monkeypatch.chdir(tmp_path)
+        classifier = _classifier()
+        classifier.train(TEXTS, CLASSES)
+
+        scores = classifier.predict(TEXTS, output_format="array")
+        result = classifier.predict(TEXTS, output_format="json")
+
+        assert [c["text"] for c in result["classifications"]] == TEXTS
+        for classification, row in zip(result["classifications"], scores):
+            assert classification["a"] == pytest.approx(float(row[0]))
+            assert classification["b"] == pytest.approx(float(row[1]))
+            assert classification["class"] == "ab"[int(np.argmax(row))]
+            assert classification["score"] == pytest.approx(float(row.max()))
+
+    def test_a_class_named_as_a_key_of_the_json_keeps_its_score(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        classifier = _classifier(list_classes=["score", "other"])
+        classifier.train(TEXTS, CLASSES)
+
+        scores = classifier.predict(TEXTS, output_format="array")
+        result = classifier.predict(TEXTS, output_format="json")
+
+        assert [c["score"] for c in result["classifications"]] == pytest.approx(scores[:, 0].tolist())
+
     def test_the_embeddings_are_learned(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
         torch.manual_seed(0)

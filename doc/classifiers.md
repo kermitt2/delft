@@ -253,3 +253,5 @@ which will produce some JSON output like this:
 }
 
 ```
+
+Every classification has the score of each class under the name of the class. Since DeLFT 1.x it also has the best class under `class` and its score under `score`.

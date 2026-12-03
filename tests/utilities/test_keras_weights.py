@@ -523,6 +523,19 @@ class TestClassifierWrapper:
         assert same_state(classifier.model, expected)
         assert np.asarray(classifier.predict(["abc de", "fgh"], output_format="default")).shape == (2, 3)
 
+    def test_the_json_has_the_score_of_every_class_as_delft_0_wrote_it(self, tmp_path):
+        model_of_delft_0(tmp_path, "textClassification", "gru", embeddings_name="fake")
+        classifier = self.load(tmp_path)
+        texts = ["abc de", "fgh"]
+
+        scores = np.asarray(classifier.predict(texts, output_format="default"))
+        result = classifier.predict(texts, output_format="json")
+
+        classes = classifier.model_config.list_classes
+        assert len(classes) == 3
+        for classification, row in zip(result["classifications"], scores):
+            assert [classification[name] for name in classes] == pytest.approx(row.tolist())
+
     def test_the_models_of_the_folds_are_loaded(self, tmp_path):
         directory = model_of_delft_0(tmp_path, "textClassification", "gru", embeddings_name="fake", fold_number=2)
         for fold in range(2):

@@ -749,15 +749,15 @@ class Classifier(object):
                 "classifications": [],
             }
 
-            for i in range(len(texts)):
-                classification = {
-                    "text": texts[i],
-                    # ... format as expected
-                }
-                # Simplify for now
-                best_class_idx = np.argmax(result[i])
-                classification["class"] = self.model_config.list_classes[best_class_idx]
-                classification["score"] = float(result[i][best_class_idx])
+            list_classes = self.model_config.list_classes
+            for text, scores in zip(texts, result):
+                best = int(np.argmax(scores))
+                classification = {"text": text, "class": list_classes[best], "score": float(scores[best])}
+                # The score of every class under its name, as DeLFT 0.4.x wrote them and
+                # as GROBID reads them. They come last: a class named like one of the
+                # keys above keeps its score, as it did in 0.4.x.
+                for name, score in zip(list_classes, scores):
+                    classification[name] = float(score)
                 res["classifications"].append(classification)
             return res
         else:
