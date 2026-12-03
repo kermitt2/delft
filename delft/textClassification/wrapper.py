@@ -22,6 +22,7 @@ from delft.textClassification.trainer import Trainer
 from delft.utilities.cuda_setup import configure_cudnn_for_device, validate_device_arch_compatibility
 from delft.utilities.Embeddings import Embeddings, load_resource_registry
 from delft.utilities.hub_models import fetch_model, is_remote, resolve_model
+from delft.utilities.keras_weights import prepare_config
 from delft.utilities.misc import print_parameters, to_wandb_table
 from delft.utilities.numpy import shuffle_triple_with_view
 from delft.utilities.transformer_models import save_transformer_files
@@ -34,8 +35,8 @@ from delft.utilities.weights import (
     find_fold_weight_file,
     find_weight_file,
     fold_weight_file,
+    is_tensorflow_model,
     load_weights,
-    refuse_tensorflow_model,
     save_weights,
 )
 
@@ -544,7 +545,7 @@ class Classifier(object):
                         inputs = {k: v.to(self.device) for k, v in inputs.items()}
                     else:
                         inputs = inputs.to(self.device)
-                    predictions.append(torch.sigmoid(model(inputs)["logits"]).cpu().numpy())
+                    predictions.append(model.probabilities(model(inputs)["logits"]).cpu().numpy())
             fold_probabilities.append(np.concatenate(predictions, axis=0))
             if with_labels and y_true is None:
                 y_true = np.concatenate(labels, axis=0)
@@ -748,15 +749,15 @@ class Classifier(object):
                 "classifications": [],
             }
 
-            for i in range(len(texts)):
-                classification = {
-                    "text": texts[i],
-                    # ... format as expected
-                }
-                # Simplify for now
-                best_class_idx = np.argmax(result[i])
-                classification["class"] = self.model_config.list_classes[best_class_idx]
-                classification["score"] = float(result[i][best_class_idx])
+            list_classes = self.model_config.list_classes
+            for text, scores in zip(texts, result):
+                best = int(np.argmax(scores))
+                classification = {"text": text, "class": list_classes[best], "score": float(scores[best])}
+                # The score of every class under its name, as DeLFT 0.4.x wrote them and
+                # as GROBID reads them. They come last: a class named like one of the
+                # keys above keeps its score, as it did in 0.4.x.
+                for name, score in zip(list_classes, scores):
+                    classification[name] = float(score)
                 res["classifications"].append(classification)
             return res
         else:
@@ -835,9 +836,11 @@ class Classifier(object):
         self._load_from_directory(model_path)
 
     def _load_from_directory(self, model_path):
-        refuse_tensorflow_model(model_path)
         # Load config
         self.model_config = ModelConfig.load(os.path.join(model_path, self.config_file))
+        if is_tensorflow_model(model_path):
+            # a model of DeLFT 0.x, read from its Keras weights
+            prepare_config(self.model_config)
         self.features_preprocessor = features_preprocessor_from_config(self.model_config)
         if self.model_config.transformer_name is not None:
             use_saved_tokenizer(self.model_config.transformer_name, model_path)

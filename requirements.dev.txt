@@ -4,3 +4,4 @@ wandb
 ruff<0.17.0
 onnx
 onnxruntime
+h5py>=3.11

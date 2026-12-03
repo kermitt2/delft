@@ -81,7 +81,8 @@ CONFIG_FILE_NAME = "config.json"
 
 # Besides its configuration, the files of a model taken from a folder over HTTP: the
 # first of each list that is there. The last names are the ones DeLFT gave them before
-# PyTorch, which it does not read any more but the applications embedding it may.
+# PyTorch: the weights of Keras are read (delft.utilities.keras_weights), the pickled
+# preprocessor is not any more, but the applications embedding DeLFT may.
 PREPROCESSOR_FILE_NAMES = ("preprocessor.json", "preprocessor.pkl")
 LEGACY_WEIGHT_FILE_NAMES = ("model_weights.hdf5",)
 

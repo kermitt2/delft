@@ -220,7 +220,10 @@ class Trainer(object):
 
                 val_loss += loss.item() * labels.size(0)
 
-                probs = torch.sigmoid(logits)
+                # as the model turns its scores into probabilities: a softmax for a transformer
+                # of DeLFT 0.x, the sigmoid of each class otherwise, and for a model that says nothing
+                to_probabilities = getattr(getattr(self.model, "module", self.model), "probabilities", torch.sigmoid)
+                probs = to_probabilities(logits)
                 all_preds.append(probs.cpu().numpy())
                 all_labels.append(labels.cpu().numpy())
 

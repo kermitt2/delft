@@ -6,7 +6,7 @@ See [here](https://delft.readthedocs.io/en/latest/sequence_labeling/) for the li
 
 In general, the best results will be obtained with `BERT_CRF` using a pretrained transformer model specialized in the NER domain of the application (e.g. SciBERT for scientific NER, CamemBERT for general NER on French, etc.), or with the `BidLSTM_CRF` architecture and static embeddings (GloVe, fastText) for a much faster model.
 
-NER models can be trained and applied via the script `delft/applications/nerTagger.py`. We describe on this page some models and results obtained with DeLFT applied to standard NER tasks. DeLFT 1.x does not ship trained NER models (those of 0.4.x were TensorFlow ones, which it cannot load): train one with the commands below, from the corpora described in [NER Datasets](ner-datasets.md), before tagging. 
+NER models can be trained and applied via the script `delft/applications/nerTagger.py`. We describe on this page some models and results obtained with DeLFT applied to standard NER tasks. DeLFT 1.x does not ship trained NER models (those of 0.4.x, but the ones reading ELMo embeddings, still [load](Install-DeLFT.md#upgrading) when taken from a 0.4.x checkout): train one with the commands below, from the corpora described in [NER Datasets](ner-datasets.md), before tagging. 
 
 See [NER Datasets](ner-datasets.md) for more information on the datasets used in this section. 
 
@@ -140,7 +140,7 @@ options:
 
 ## CONLL 2003
 
-DeLFT 0.4.x came with trained models for the CoNLL-2003 NER dataset, which are to be trained again with DeLFT 1.x, as described below.
+DeLFT 0.4.x came with trained models for the CoNLL-2003 NER dataset, which DeLFT 1.x no longer ships: they are trained as described below.
 
 By default, the `BidLSTM_CRF` architecture is used.  
 

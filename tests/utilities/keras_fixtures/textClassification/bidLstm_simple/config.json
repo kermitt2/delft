@@ -1,0 +1,22 @@
+{
+    "model_name": "bidLstm_simple",
+    "architecture": "bidLstm_simple",
+    "embeddings_name": null,
+    "char_embedding_size": 0,
+    "word_embedding_size": 6,
+    "dropout": 0.5,
+    "recurrent_dropout": 0.25,
+    "maxlen": 12,
+    "dense_size": 5,
+    "use_char_feature": false,
+    "list_classes": [
+        "a",
+        "b",
+        "c"
+    ],
+    "fold_number": 1,
+    "batch_size": 64,
+    "transformer_name": null,
+    "embed_size": 6,
+    "recurrent_units": 4
+}

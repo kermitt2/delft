@@ -99,6 +99,7 @@ What changed under the hood:
 | CRF layer | `tensorflow-addons` CRF + custom ChainCRF | [`pytorch-crf`](https://pypi.org/project/pytorch-crf/) + custom ChainCRF (`crf_pytorch.py`) |
 | GPU / CUDA | CUDA 12.1 | CUDA 12.8 (`torch==…+cu128`) |
 | ELMo | supported (`--use-ELMo`) | removed |
+| Models of 0.4.x | — | read from their Keras weights (`delft[tensorflow-models]`), or converted |
 | New | — | ModernBERT, ONNX export, W&B resume, SLURM / `torchrun` |
 
 Upgrade steps:
@@ -111,11 +112,25 @@ Upgrade steps:
    uv pip install -e ".[gpu]" --extra-index-url https://download.pytorch.org/whl/cu128   # Linux GPU
    # or: uv pip install -e .   # macOS / CPU
    ```
-2. **Retrain your custom models.** TensorFlow weights cannot be loaded into the PyTorch models and there is **no automatic converter** (the previous `convert_model` utility has been removed). Because the training API is unchanged, retraining is usually just re-running your original command, e.g.:
+2. **Keep your models of 0.4.x, or convert them.** DeLFT 1.x reads a model trained with TensorFlow as it is: its `config.json`, its `preprocessor.json` and its Keras weights (`model_weights.hdf5`, with the configuration and the tokenizer of its transformer when it has one). Reading HDF5 needs `h5py`, which comes with an extra:
    ```sh
-   python -m delft.applications.grobidTagger header train_eval --architecture BERT_CRF
+   pip install "delft[tensorflow-models]"
    ```
-   The GROBID models (under `data/models` and on the Hugging Face Hub) have been regenerated for PyTorch and work out of the box. The other models of 0.4.x (NER, dataset mentions, text classifiers) were not, and were removed: retrain them. Loading a model of 0.4.x fails with a message saying so.
+   `Sequence.load` and `Classifier.load` then load such a model from its directory, from an archive or from the Hugging Face Hub, as any other, and it labels as it did with 0.4.x. To write its weights as safetensors once, after which it loads without `h5py`:
+   ```sh
+   python -m delft.utilities.convert_tensorflow_model \
+       --input data/models/sequenceLabelling/grobid-date-BidLSTM_CRF_FEATURES \
+       --output converted/grobid-date-BidLSTM_CRF_FEATURES
+   ```
+   Without `--output` the safetensors are written next to the Keras weights, which are kept: DeLFT 1.x then reads the former, DeLFT 0.4.x the latter. Neither the embeddings nor the transformer of the model are needed for the conversion.
+
+   What to know:
+    - Every architecture is read, sequence labelling and text classification, with or without transformer, but `BERT_CRF_CHAR` and `BERT_CRF_CHAR_FEATURES`, which 1.x does not have, `dpcnn`, whose Keras model did not use its convolutions, and the models reading ELMo embeddings. These are to be trained again, and loading one says so.
+    - The scores are those of TensorFlow (within 1e-5), and so are the labels. Where 0.4.x did not mask the padding (`BidLSTM_CNN`, `BidLSTM_CNN_CRF`, and the decoding of `BERT_CRF` and `BERT_CRF_FEATURES`), a text got other labels next to a longer one than alone in its batch: 1.x gives it the latter, whatever the batch.
+    - A `bert` text classifier of 0.4.x keeps its head (the pooled output of the transformer, a softmax over the classes), which its configuration records as `tensorflow_head` when it is saved again.
+    - The model needs the embeddings it was trained with, under the same name in the registry.
+
+   The GROBID models (under `data/models` and on the Hugging Face Hub) have been regenerated for PyTorch and work out of the box. The other models of 0.4.x (NER, dataset mentions, text classifiers) are no longer shipped: take them from a 0.4.x checkout, or train them again.
 3. **Replace ELMo usages.** The `--use-ELMo` flag and the `use_ELMo` parameter are gone; use a transformer architecture (`BERT_CRF`, `BERT_ChainCRF`, …) with a domain-specific model (SciBERT, BioBERT, CamemBERT, …), or static embeddings (GloVe, fastText).
 4. **LMDB caches** built before 0.4.x: convert (or rebuild) them as in the previous section. Caches already in the 0.4.x `float32` format are reused as-is.
 
