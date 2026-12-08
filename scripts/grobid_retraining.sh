@@ -20,12 +20,16 @@
 #   TEST_DIR=/netscratch/lfoppiano/delft/data/grobid-test-261121 scripts/grobid_retraining.sh
 #   TASKS="header citation:BidLSTM_CRF_FEATURES" scripts/grobid_retraining.sh
 #   ARRAY_SPEC=2,3 scripts/grobid_retraining.sh        # re-run two tasks of the array
+#   TASKS="header header-article-light header-article-light-ref" BATCH_SIZE=4 MAX_SEQUENCE_LENGTH=3000 \
+#       scripts/grobid_retraining.sh                    # other batch size and length for these tasks
 # and once done, for GROBID:
 #   cp -r $OUTPUT_DIR/header-BidLSTM_ChainCRF_FEATURES grobid/grobid-home/models/
 #
 # Environment overrides:
 #   TASKS                   space-separated subset of the tasks, as model or model:architecture
 #                           (default: all of them, see TASK_TABLE)
+#   BATCH_SIZE              batch size of every selected task, instead of the one of TASK_TABLE
+#   MAX_SEQUENCE_LENGTH     maximum sequence length of every selected task, instead of TASK_TABLE's
 #   EMBEDDING               word embeddings (default: glove-840B)
 #   OUTPUT_DIR              where the models are saved, relative to CONTAINER_WORKDIR unless
 #                           absolute (default: data/models/grobid-retrain-<YYYYMMDD>)
@@ -84,6 +88,8 @@ MAX_PARALLEL_JOBS=${MAX_PARALLEL_JOBS:-14}
 DRY_RUN=${DRY_RUN:-false}
 PYTHON_BIN=${PYTHON_BIN:-.venv/bin/python}
 TASKS=${TASKS:-}
+BATCH_SIZE=${BATCH_SIZE:-}
+MAX_SEQUENCE_LENGTH=${MAX_SEQUENCE_LENGTH:-}
 EMBEDDING=${EMBEDDING:-glove-840B}
 OUTPUT_DIR=${OUTPUT_DIR:-data/models/grobid-retrain-$(date +%Y%m%d)}
 INCREMENTAL_ITERATIONS=${INCREMENTAL_ITERATIONS:-2}
@@ -100,6 +106,8 @@ if [[ "${1:-}" == __task ]]; then
     while (($# > 0)); do
         case "$1" in
             --tasks) TASKS=$2 ;;
+            --batch-size) BATCH_SIZE=$2 ;;
+            --max-sequence-length) MAX_SEQUENCE_LENGTH=$2 ;;
             --embedding) EMBEDDING=$2 ;;
             --output-dir) OUTPUT_DIR=$2 ;;
             --iterations) INCREMENTAL_ITERATIONS=$2 ;;
@@ -120,6 +128,12 @@ if ! [[ "$INCREMENTAL_ITERATIONS" =~ ^[0-9]+$ ]]; then
     echo "INCREMENTAL_ITERATIONS must be a number, got '$INCREMENTAL_ITERATIONS'" >&2
     exit 2
 fi
+for setting in BATCH_SIZE MAX_SEQUENCE_LENGTH; do
+    if [[ -n "${!setting}" && ! "${!setting}" =~ ^[1-9][0-9]*$ ]]; then
+        echo "$setting must be a positive number, got '${!setting}'" >&2
+        exit 2
+    fi
+done
 
 # The rows of TASK_TABLE selected by TASKS, in the order of the table.
 ROWS=()
@@ -145,6 +159,11 @@ else
         done
     done
 fi
+# BATCH_SIZE and MAX_SEQUENCE_LENGTH replace the values of the table
+for i in "${!ROWS[@]}"; do
+    read -r model arch batch length <<<"${ROWS[$i]}"
+    ROWS[i]="$model $arch ${BATCH_SIZE:-$batch} ${MAX_SEQUENCE_LENGTH:-$length}"
+done
 TOTAL_TASKS=${#ROWS[@]}
 
 read -r -a EXTRA_ARGS_LIST <<<"$EXTRA_ARGS"
@@ -280,7 +299,8 @@ SBATCH_OPTS+=(--export=ALL
               $SBATCH_EXTRA)
 
 # the settings of the tasks, resolved here once: a task reads nothing from the environment
-TASK_ARGS=(--tasks "$TASKS" --embedding "$EMBEDDING" --output-dir "$OUTPUT_DIR"
+TASK_ARGS=(--tasks "$TASKS" --batch-size "$BATCH_SIZE" --max-sequence-length "$MAX_SEQUENCE_LENGTH"
+           --embedding "$EMBEDDING" --output-dir "$OUTPUT_DIR"
            --iterations "$INCREMENTAL_ITERATIONS" --test-dir "$TEST_DIR" --wandb "$WANDB"
            --extra-args "$EXTRA_ARGS" --python-bin "$PYTHON_BIN")
 
