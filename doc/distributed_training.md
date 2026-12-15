@@ -98,8 +98,27 @@ A profile is adjusted from the environment:
 | `ARCHITECTURES` | Space-separated architectures in place of the four BidLSTM ones (`train`, `train-eval`, `nfold`) or of `gru` (`license`). |
 | `TRANSFORMERS` | Space-separated transformers in place of the five default ones (`bert`, `bert-eval`). |
 | `INCREMENTAL=true` | Add `--incremental` to every task, to continue training the models already saved. |
+| `ITERATIONS` | `train` and `bert` only: chain that many trainings in every task, see below (default: 1). |
 | `FOLD_COUNT` | Folds of the `nfold` profile, at least 2 (default: 10). |
 | `SUFFIX` | Appended to the name of every model of the run, after the transformer for the `bert` profiles: `SUFFIX=v2` gives `grobid-date-BidLSTM_CRF-v2`. Use it to train a second set without overwriting the first. |
+
+### Chained incremental trainings
+
+```sh
+ITERATIONS=3 TEST_DIR=/netscratch/lfoppiano/delft/data/grobid-test MODELS="header citation" \
+    TIME_LIMIT=3-00:00 ./scripts/train_distributed_array.sh train
+```
+
+With `ITERATIONS=N` (profiles `train` and `bert`), every task trains its model N times in a
+row: the first training starts from scratch (or from the saved model with `INCREMENTAL=true`),
+every next one adds `--incremental` and continues from the model the previous one saved under
+`data/models/sequenceLabelling`. After each training, the model is copied to
+`ITERATION_DIR/iter<N>/<model name>` (default: `data/models/iterations/<profile>_<timestamp>`,
+relative to the checkout), so that every iteration can be compared and kept. With `TEST_DIR`,
+the copy of every iteration is evaluated on `TEST_DIR/<model>.test` with the `eval` action; a
+model without a test file is not evaluated, and a failed evaluation is reported in the log
+without failing the task. A failed training ends the task. A task runs N trainings: raise
+`TIME_LIMIT` to match. `DRY_RUN=true` lists the commands of every iteration.
 
 ### Sweeping the hyper-parameters of one model
 

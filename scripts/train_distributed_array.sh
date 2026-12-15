@@ -28,6 +28,15 @@
 #   ARCHITECTURES      space-separated architectures (train, train-eval, license)
 #   TRANSFORMERS       space-separated transformers (bert, bert-eval)
 #   INCREMENTAL        when "true", add --incremental to every task of a standard profile
+#   ITERATIONS         train and bert only: trainings chained in every task (default: 1). The
+#                      first one trains from scratch (or incrementally with INCREMENTAL=true),
+#                      every next one continues with --incremental from the model the previous
+#                      one saved. Raise TIME_LIMIT accordingly.
+#   ITERATION_DIR      with ITERATIONS > 1, where the model of every iteration is copied, as
+#                      ITERATION_DIR/iter<N>/<model name>, relative to CONTAINER_WORKDIR unless
+#                      absolute (default: data/models/iterations/<profile>_<timestamp>)
+#   TEST_DIR           with ITERATIONS > 1, the directory of the <model>.test files: the model
+#                      of every iteration is evaluated on its file (default: no evaluation)
 #   FOLD_COUNT         nfold only: folds of the cross-validation of every task (default: 10)
 #   SUFFIX             appended to the model name of every task, after the one the profile
 #                      or the sweep builds (train and train-eval have none by default)
@@ -66,6 +75,9 @@ MAX_PARALLEL_JOBS=${MAX_PARALLEL_JOBS:-4}
 DRY_RUN=${DRY_RUN:-false}
 PYTHON_BIN=${PYTHON_BIN:-.venv/bin/python}
 INCREMENTAL=${INCREMENTAL:-false}
+ITERATIONS=${ITERATIONS:-1}
+ITERATION_DIR=${ITERATION_DIR:-}
+TEST_DIR=${TEST_DIR:-}
 FOLD_COUNT=${FOLD_COUNT:-10}
 SUFFIX=${SUFFIX:-}
 ACTION=${ACTION:-train_eval}
@@ -102,6 +114,9 @@ if [[ "${1:-}" == __task ]]; then
             --wandb) WANDB=$2 ;;
             --suffix) SUFFIX=$2 ;;
             --incremental) INCREMENTAL=$2 ;;
+            --iterations) ITERATIONS=$2 ;;
+            --iteration-dir) ITERATION_DIR=$2 ;;
+            --test-dir) TEST_DIR=$2 ;;
             --fold-count) FOLD_COUNT=$2 ;;
             --python-bin) PYTHON_BIN=$2 ;;
             --) shift; TASK_ARGS=("$@"); break ;;
@@ -260,6 +275,15 @@ if [[ "$PROFILE" != sweep ]]; then
 fi
 fi
 
+if ! [[ "$ITERATIONS" =~ ^[0-9]+$ && "$ITERATIONS" -ge 1 ]]; then
+    echo "ITERATIONS must be a number of trainings of at least 1, got '$ITERATIONS'" >&2
+    exit 2
+fi
+if ((ITERATIONS > 1)) && [[ "$PROFILE" != train && "$PROFILE" != bert ]]; then
+    echo "ITERATIONS > 1 chains plain trainings: only the train and bert profiles, not '$PROFILE'" >&2
+    exit 2
+fi
+
 if [[ "$PROFILE" == sweep ]]; then
     TOTAL_TASKS=1
     for flag in "${SWEEP_DIMENSIONS[@]}"; do
@@ -270,7 +294,9 @@ else
     TOTAL_TASKS=$((${#MODELS[@]} * ${#ITEMS[@]}))
 fi
 
-# Map an array index onto a training command, returned in the global CMD array.
+# Map an array index onto a training command, returned in the global CMD array. For the
+# GROBID models, the global TASK_MODEL, TASK_ARCHITECTURE and TASK_SUFFIX also name the
+# model the command saves, data/models/sequenceLabelling/$MODEL_DIR_NAME.
 build_task_command() {
     local index=$1
 
@@ -316,12 +342,69 @@ build_task_command() {
         # one model directory per transformer: grobid-header-BERT_CRF-ModernBERT-base
         suffix=$(join_suffix "$(transformer_suffix "$item" "${ITEMS[@]}")")
         CMD+=(--architecture BERT_CRF --transformer "$item")
+        TASK_ARCHITECTURE=BERT_CRF
     else
         suffix=$(join_suffix)
         CMD+=(--architecture "$item" "${EMBEDDING_OPTION[@]}")
+        TASK_ARCHITECTURE=$item
     fi
     [[ -z "$suffix" ]] || CMD+=(--suffix "$suffix")
     CMD+=("${extra_args[@]}")
+    TASK_MODEL=$model
+    TASK_SUFFIX=$suffix
+    # the name build_model_name in delft/utilities/model_names.py gives, without --output
+    MODEL_DIR_NAME="grobid-${model}-${TASK_ARCHITECTURE}${suffix:+-$suffix}"
+}
+
+# The training command of iteration `iter` of the task CMD was built for, in the global
+# ITER_CMD array: every iteration after the first continues from the model saved before.
+build_iteration_command() {
+    local iter=$1
+    ITER_CMD=("${CMD[@]}")
+    if ((iter > 0)) && [[ " ${CMD[*]} " != *" --incremental "* ]]; then
+        ITER_CMD+=(--incremental)
+    fi
+}
+
+# The evaluation of the copy of iteration `iter` of the task, in the global EVAL_CMD array.
+build_eval_command() {
+    local iter=$1
+    EVAL_CMD=("$PYTHON_BIN" -m delft.applications.grobidTagger "$TASK_MODEL" eval
+              --architecture "$TASK_ARCHITECTURE")
+    [[ -z "$TASK_SUFFIX" ]] || EVAL_CMD+=(--suffix "$TASK_SUFFIX")
+    EVAL_CMD+=(--input "$TEST_DIR/$TASK_MODEL.test" --input-model "$ITERATION_DIR/iter$iter")
+}
+
+# Run the ITERATIONS trainings of task `index`, copying and evaluating the model of each.
+run_iterations() {
+    local index=$1 iter status
+    local label="task $index/$((TOTAL_TASKS - 1))"
+    local saved="data/models/sequenceLabelling/$MODEL_DIR_NAME"
+    for ((iter = 0; iter < ITERATIONS; iter++)); do
+        build_iteration_command "$iter"
+        echo ">>> [$label iter $iter/$((ITERATIONS - 1))] ${ITER_CMD[*]}"
+        status=0
+        "${ITER_CMD[@]}" || status=$?
+        if ((status != 0)); then
+            echo ">>> [$label iter $iter] training failed ($status)" >&2
+            return "$status"
+        fi
+
+        echo ">>> [$label iter $iter] copy $saved to $ITERATION_DIR/iter$iter/"
+        mkdir -p "$ITERATION_DIR/iter$iter"
+        rm -rf "${ITERATION_DIR:?}/iter$iter/$MODEL_DIR_NAME"
+        cp -r "$saved" "$ITERATION_DIR/iter$iter/"
+
+        [[ -n "$TEST_DIR" ]] || continue
+        if [[ ! -f "$TEST_DIR/$TASK_MODEL.test" ]]; then
+            echo ">>> [$label iter $iter] no $TEST_DIR/$TASK_MODEL.test, not evaluated"
+            continue
+        fi
+        build_eval_command "$iter"
+        echo ">>> [$label iter $iter] evaluation: ${EVAL_CMD[*]}"
+        # a failed evaluation leaves the trained models usable: noted, not fatal
+        "${EVAL_CMD[@]}" || echo ">>> [$label iter $iter] evaluation failed ($?)" >&2
+    done
 }
 
 # The command of task `index` of a sweep: the index is decomposed over the dimensions, the
@@ -370,6 +453,10 @@ build_sweep_command() {
 # Running as an array task: resolve our index and hand over to the training.
 if [[ -n "${SLURM_ARRAY_TASK_ID:-}" ]]; then
     build_task_command "$SLURM_ARRAY_TASK_ID"
+    if ((ITERATIONS > 1)); then
+        run_iterations "$SLURM_ARRAY_TASK_ID"
+        exit $?
+    fi
     echo ">>> [task $SLURM_ARRAY_TASK_ID/$((TOTAL_TASKS - 1))] ${CMD[*]}"
     exec "${CMD[@]}"
 fi
@@ -377,17 +464,37 @@ fi
 # Running on the login node: submit the array.
 ARRAY_SPEC=${ARRAY_SPEC:-"0-$((TOTAL_TASKS - 1))"}
 RUN_NAME="${PROFILE}${MODEL:+_$MODEL}"
+TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+
+if ((ITERATIONS > 1)); then
+    ITERATION_DIR=${ITERATION_DIR:-"data/models/iterations/${RUN_NAME}_$TIMESTAMP"}
+    [[ "$ITERATION_DIR" == /* ]] || ITERATION_DIR="$CONTAINER_WORKDIR/$ITERATION_DIR"
+fi
 
 if [[ "$DRY_RUN" == true ]]; then
     echo "Profile '$PROFILE'${MODEL:+ on $MODEL}: $TOTAL_TASKS tasks (array spec: $ARRAY_SPEC)"
+    if ((ITERATIONS > 1)); then
+        echo "$ITERATIONS iterations per task, copied to $ITERATION_DIR/iter<N>${TEST_DIR:+, evaluated on $TEST_DIR/<model>.test}"
+    fi
     for ((i = 0; i < TOTAL_TASKS; i++)); do
         build_task_command "$i"
-        printf '%3d  %s\n' "$i" "${CMD[*]}"
+        if ((ITERATIONS == 1)); then
+            printf '%3d  %s\n' "$i" "${CMD[*]}"
+            continue
+        fi
+        for ((iter = 0; iter < ITERATIONS; iter++)); do
+            build_iteration_command "$iter"
+            printf '%3d.%d  %s\n' "$i" "$iter" "${ITER_CMD[*]}"
+            if [[ -n "$TEST_DIR" ]]; then
+                build_eval_command "$iter"
+                printf '%3d.%d  %s\n' "$i" "$iter" "${EVAL_CMD[*]}"
+            fi
+        done
     done
     exit 0
 fi
 
-LOG_DIR=${LOG_DIR:-"${HOME}/slurm_logs/${RUN_NAME}_array_$(date +%Y%m%d_%H%M%S)"}
+LOG_DIR=${LOG_DIR:-"${HOME}/slurm_logs/${RUN_NAME}_array_$TIMESTAMP"}
 mkdir -p "$LOG_DIR"
 
 SBATCH_OPTS=()
@@ -419,11 +526,13 @@ if [[ "$PROFILE" == sweep ]]; then
         [[ -z "${SWEEP_VALUES[$flag]}" ]] || TASK_ARGS+=("${SWEEP_VALUES[$flag]}")
     done
 else
-    TASK_ARGS+=(--embedding "$EMBEDDING" --models "${MODELS[*]}" --items "${ITEMS[*]}" --incremental "$INCREMENTAL" --fold-count "$FOLD_COUNT")
+    TASK_ARGS+=(--embedding "$EMBEDDING" --models "${MODELS[*]}" --items "${ITEMS[*]}" --incremental "$INCREMENTAL" --fold-count "$FOLD_COUNT"
+                --iterations "$ITERATIONS" --iteration-dir "$ITERATION_DIR" --test-dir "$TEST_DIR")
 fi
 
 job_id=$(sbatch --parsable "${SBATCH_OPTS[@]}" "$(readlink -f "$0")" __task "${TASK_ARGS[@]}" | cut -d';' -f1)
 
 echo "Submitted array $job_id: tasks $ARRAY_SPEC of $TOTAL_TASKS (max $MAX_PARALLEL_JOBS concurrent)"
 echo "Logs:    $LOG_DIR"
+((ITERATIONS == 1)) || echo "Models:  $ITERATION_DIR/iter<N> ($ITERATIONS iterations per task)"
 echo "Monitor: squeue -j $job_id"
