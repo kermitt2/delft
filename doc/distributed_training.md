@@ -59,9 +59,10 @@ ModernBERT, DeBERTa-v3 and LinkBERT, all with the `BERT_CRF` architecture.
 | `license` | license classifier × `gru` | 1 | `licenseClassifier train` |
 
 The static-embedding profiles (`train`, `train-eval`, `nfold`, `license`) take an optional embedding
-name after the profile and default to `glove-840B`. `none` trains without pre-trained word
-embeddings: on the character features alone for the GROBID models, and with word embeddings
-learned from the training texts for the license classifier. The `header` and `citation`
+name after the profile (or in `EMBEDDING`). Without one, they train without pre-trained word
+embeddings (`none`): on the character features alone for the GROBID models, and with word
+embeddings learned from the training texts for the license classifier. Give one, e.g.
+`glove-840B`, to train with pre-trained word embeddings. The `header` and `citation`
 models get `--num-workers 6`, plus `--max-sequence-length 3000` in the `train` profile.
 
 `nfold` is `train-eval` with n-fold cross-validation: every task trains `FOLD_COUNT` models
@@ -106,7 +107,7 @@ A profile is adjusted from the environment:
 
 ```sh
 ITERATIONS=3 TEST_DIR=/netscratch/lfoppiano/delft/data/grobid-test MODELS="header citation" \
-    TIME_LIMIT=3-00:00 ./scripts/train_distributed_array.sh train
+    TIME_LIMIT=3-00:00 ./scripts/train_distributed_array.sh train glove-840B
 ```
 
 With `ITERATIONS=N` (profiles `train` and `bert`), every task trains its model N times in a
@@ -179,26 +180,29 @@ Drop `DRY_RUN=true` to submit. The same `--suffix` given to `grobidTagger <model
 ### Examples
 
 ```sh
-# Train every GROBID model × every BidLSTM architecture, 4 jobs at a time
-./scripts/train_distributed_array.sh train
+# Train every GROBID model × every BidLSTM architecture with glove, 4 jobs at a time
+./scripts/train_distributed_array.sh train glove-840B
+
+# The same without pre-trained word embeddings (the default), kept apart with a suffix
+SUFFIX=char-only ./scripts/train_distributed_array.sh train
 
 # The same with another embedding, 8 jobs at a time, without overwriting the glove models
 MAX_PARALLEL_JOBS=8 SUFFIX=fasttext ./scripts/train_distributed_array.sh train fasttext-crawl
 
 # Train and evaluate every model without word embeddings, then with glove, to compare
-SUFFIX=char-only ./scripts/train_distributed_array.sh train-eval none
+SUFFIX=char-only ./scripts/train_distributed_array.sh train-eval
 ./scripts/train_distributed_array.sh train-eval glove-840B
 
 # Train and evaluate the citation model alone, with the four architectures
-MODELS=citation ./scripts/train_distributed_array.sh train-eval
+MODELS=citation ./scripts/train_distributed_array.sh train-eval glove-840B
 
 # 10-fold cross-validation of the header model with the two architectures with features,
 # keeping the models apart from the release ones with a suffix
 MODELS=header ARCHITECTURES="BidLSTM_CRF_FEATURES BidLSTM_ChainCRF_FEATURES" SUFFIX=glove_840B \
     FOLD_COUNT=10 TIME_LIMIT=3-00:00 ./scripts/train_distributed_array.sh nfold glove-840B
 
-# Continue the training of every model already saved
-INCREMENTAL=true ./scripts/train_distributed_array.sh train
+# Continue the training of every model already saved, with the embedding it was trained with
+INCREMENTAL=true ./scripts/train_distributed_array.sh train glove-840B
 
 # Check what a profile would run, without submitting anything
 DRY_RUN=true ./scripts/train_distributed_array.sh bert
@@ -207,7 +211,7 @@ DRY_RUN=true ./scripts/train_distributed_array.sh bert
 ARRAY_SPEC=3,7,12-15 ./scripts/train_distributed_array.sh bert-eval
 
 # The license classifier with two architectures
-ARCHITECTURES="gru lstm" ./scripts/train_distributed_array.sh license
+ARCHITECTURES="gru lstm" ./scripts/train_distributed_array.sh license glove-840B
 
 # Compare no embeddings, glove and potion on the citation model
 ./scripts/train_distributed_array.sh sweep citation --architecture BidLSTM_CRF_FEATURES \

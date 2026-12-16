@@ -9,9 +9,10 @@
 #
 # The standard profiles run a matrix of GROBID models by architectures (or transformers)
 # with grobidTagger, `nfold` the train-eval matrix with n-fold cross-validation; `license`
-# runs the license classifier. EMBEDDING defaults to glove-840B;
-# `none` trains without pre-trained word embeddings: on the character features alone for
-# the GROBID models, with word embeddings learned from the training texts for the classifier. `sweep` runs one model over the
+# runs the license classifier. Without EMBEDDING, the models are trained without pre-trained
+# word embeddings (`none`): on the character features alone for the GROBID models, with
+# word embeddings learned from the training texts for the classifier. Give one, e.g.
+# glove-840B, to train with pre-trained word embeddings. `sweep` runs one model over the
 # cartesian product of every flag given several comma-separated values, the other flags
 # being passed as they are; each task gets a --suffix built from its swept values so that
 # the saved models do not overwrite each other. A boolean flag of the tagger (--wandb,
@@ -87,6 +88,7 @@ usage() {
     cat >&2 <<USAGE
 Usage: $0 {train|train-eval|nfold|bert|bert-eval|license} [EMBEDDING]
        $0 sweep MODEL [--flag value[,value...] ...]
+EMBEDDING defaults to none, no pre-trained word embeddings.
 USAGE
     exit 2
 }
@@ -196,7 +198,7 @@ transformer_suffix() {
     printf '%s' "${transformer##*/}"
 }
 
-EMBEDDING=${EMBEDDING:-glove-840B}
+EMBEDDING=${EMBEDDING:-none}
 MODEL=${MODEL:-}
 SWEEP_FLAGS=()             # the flags of the sweep, in the order given
 declare -A SWEEP_VALUES=() # flag -> its values, comma-separated ("" for a boolean flag)
