@@ -11,6 +11,8 @@ usage: grobidTagger.py [-h] [--fold-count FOLD_COUNT] [--seed SEED] [--architect
                        [--max-sequence-length MAX_SEQUENCE_LENGTH]
                        [--features-indices FEATURES_INDICES]
                        [--features-vocabulary-size FEATURES_VOCABULARY_SIZE]
+                       [--features-embedding-size FEATURES_EMBEDDING_SIZE]
+                       [--chain-crf | --no-chain-crf]
                        [--window-stride WINDOW_STRIDE]
                        [--text-features-indices TEXT_FEATURES_INDICES]
                        [--continuous-features-indices CONTINUOUS_FEATURES_INDICES]
@@ -38,7 +40,7 @@ options:
                         Type of model architecture to be used, one of ['BidLSTM', 'BidLSTM_CRF',
                         'BidLSTM_ChainCRF', 'BidLSTM_CNN_CRF', 'BidGRU_CRF', 'BidLSTM_CNN',
                         'BidLSTM_CRF_CASING', 'BidLSTM_CRF_FEATURES', 'BidLSTM_ChainCRF_FEATURES',
-                        'BERT', 'BERT_FEATURES', 'BERT_CRF', 'BERT_ChainCRF', 'BERT_CRF_FEATURES',
+                        'CustomBidLSTM_CRF_FEATURES', 'BERT', 'BERT_FEATURES', 'BERT_CRF', 'BERT_ChainCRF', 'BERT_CRF_FEATURES',
                         'BERT_ChainCRF_FEATURES']
   --embedding EMBEDDING
                         The desired pre-trained word embeddings using their descriptions in the
@@ -75,6 +77,15 @@ options:
                         column with at most features-vocabulary-size distinct values.
   --features-vocabulary-size FEATURES_VOCABULARY_SIZE
                         Maximum number of distinct values of a feature column (default: 12).
+  --features-embedding-size FEATURES_EMBEDDING_SIZE
+                        Size of the vector each token's categorical features are turned into
+                        (default: 4). With CustomBidLSTM_CRF_FEATURES, the size their one-hot
+                        vector is projected down to, 0 giving the one-hot vector to the BiLSTM
+                        unchanged.
+  --chain-crf, --no-chain-crf
+                        With CustomBidLSTM_CRF_FEATURES, whether its CRF is the ChainCRF (the
+                        default) or, with --no-chain-crf, the CRF of the other CRF architectures.
+                        The other architectures have a CRF of their own and ignore it.
   --window-stride WINDOW_STRIDE
                         Cut the training sequences longer than max-sequence-length into windows of
                         that length, one every window-stride (in tokens, or in sub-tokens with a
@@ -153,7 +164,7 @@ python3 delft/applications/grobidTagger.py *name-of-model* train --architecture 
 
 where *name-of-model* is one of GROBID model (_date_, _affiliation-address_, _citation_, _header_, _name-citation_, _name-header_, ...),
 
-and where *name-of-architecture* is one of `['BidLSTM', 'BidLSTM_CRF', 'BidLSTM_ChainCRF', 'BidLSTM_CNN', 'BidLSTM_CNN_CRF', 'BidGRU_CRF', 'BidLSTM_CRF_CASING', 'BidLSTM_CRF_FEATURES', 'BidLSTM_ChainCRF_FEATURES', 'BERT', 'BERT_CRF', 'BERT_ChainCRF', 'BERT_FEATURES', 'BERT_CRF_FEATURES', 'BERT_ChainCRF_FEATURES']` (see [Sequence Labeling](sequence_labeling.md#available-models)).
+and where *name-of-architecture* is one of `['BidLSTM', 'BidLSTM_CRF', 'BidLSTM_ChainCRF', 'BidLSTM_CNN', 'BidLSTM_CNN_CRF', 'BidGRU_CRF', 'BidLSTM_CRF_CASING', 'BidLSTM_CRF_FEATURES', 'BidLSTM_ChainCRF_FEATURES', 'CustomBidLSTM_CRF_FEATURES', 'BERT', 'BERT_CRF', 'BERT_ChainCRF', 'BERT_FEATURES', 'BERT_CRF_FEATURES', 'BERT_ChainCRF_FEATURES']` (see [Sequence Labeling](sequence_labeling.md#available-models)).
 
 For instance, for the _date_ model:
 
@@ -357,6 +368,16 @@ python3 delft/applications/grobidTagger.py table train --architecture BidLSTM_CR
 ```
 
 Each of these columns is scaled to [0, 1] with the minimum and maximum seen in the training data, and joins the encoded categorical features at the input of the model; it is not used as a category as well. When labelling, a value outside the range seen in training is clipped, and a value that is not a number counts as the minimum. The columns and their ranges are saved with the model. From Python, the option is `Sequence(..., continuous_features_indices=[20, 21])`.
+
+### One-hot features: `CustomBidLSTM_CRF_FEATURES`
+
+`BidLSTM_CRF_FEATURES` embeds every feature value of a token and summarises them with a small BiLSTM. `CustomBidLSTM_CRF_FEATURES`, ported from the `CustomBidLSTM_CRF` of [sciencebeam-trainer-delft](https://github.com/elifesciences/sciencebeam-trainer-delft), one-hot encodes them instead: each column gets a block of `--features-vocabulary-size` positions and each value its own position in it, so that no two values are mixed. A value not seen in training leaves its block at zero. With `--features-embedding-size 0` the one-hot vector goes unchanged into the word BiLSTM, next to the word and character vectors; with a size above 0 a dense layer projects it down to that size first:
+
+```sh
+python3 delft/applications/grobidTagger.py header train --architecture CustomBidLSTM_CRF_FEATURES --features-embedding-size 0
+```
+
+Its CRF is the ChainCRF, or the `pytorch-crf` one with `--no-chain-crf`; the choice is saved with the model. The columns are chosen as for the other `*_FEATURES` architectures, and the continuous features follow the one-hot vector. From Python, the options are `Sequence(..., architecture="CustomBidLSTM_CRF_FEATURES", features_embedding_size=0, use_chain_crf=False)`. Its weights are not those of the models of sciencebeam-trainer-delft, which number the feature values in another order: those models do not load into it.
 
 ## Calling DeLFT from GROBID
 

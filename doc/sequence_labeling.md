@@ -14,6 +14,7 @@ The following DL architectures are supported by DeLFT, and can be selected with 
 | `BidLSTM_CRF_FEATURES` | `BERT_FEATURES` |
 | `BidLSTM_ChainCRF_FEATURES` | `BERT_CRF_FEATURES` |
 | `BidLSTM_CRF_CASING` | `BERT_ChainCRF_FEATURES` |
+| `CustomBidLSTM_CRF_FEATURES` | |
 | `BidLSTM_CNN` | |
 | `BidLSTM_CNN_CRF` | |
 | `BidGRU_CRF` | |
@@ -21,7 +22,8 @@ The following DL architectures are supported by DeLFT, and can be selected with 
 Two CRF decoders are available and give the naming convention above: `*_CRF` uses
 [`pytorch-crf`](https://pypi.org/project/pytorch-crf/), while `*_ChainCRF` uses the custom ChainCRF
 implementation in `delft/utilities/crf_pytorch.py`. They are interchangeable — the rest of the
-network is identical. Architectures without a CRF suffix (`BidLSTM`, `BERT`, `BERT_FEATURES`) use a
+network is identical. `CustomBidLSTM_CRF_FEATURES` offers both: the ChainCRF by default, the
+`pytorch-crf` one with `use_chain_crf=False` (`--no-chain-crf`). Architectures without a CRF suffix (`BidLSTM`, `BERT`, `BERT_FEATURES`) use a
 plain softmax output instead.
 
 The authoritative list is `MODEL_REGISTRY` in `delft/sequenceLabelling/models.py`.
@@ -35,6 +37,8 @@ The authoritative list is `MODEL_REGISTRY` in `delft/sequenceLabelling/models.py
 ```
 
 * __BidLSTM_CRF_FEATURES__ / __BidLSTM_ChainCRF_FEATURES__ same as above, with generic feature channel (feature matrix can be provided in the usual CRF++/Wapiti/YamCha format).
+
+* __CustomBidLSTM_CRF_FEATURES__ same as __BidLSTM_CRF_FEATURES__, but each categorical feature value is one-hot encoded rather than embedded and summarised by a features BiLSTM: the one-hot vector goes unchanged into the word BiLSTM when `features_embedding_size` is 0, and through a dense layer down to `features_embedding_size` otherwise. Ported from the `CustomBidLSTM_CRF` of [sciencebeam-trainer-delft](https://github.com/elifesciences/sciencebeam-trainer-delft); see [GROBID models](grobid.md#one-hot-features-custombidlstm_crf_features).
 
 * __BidLSTM_CRF_CASING__ same as __BidLSTM_CRF__, with an additional casing feature channel derived from the surface form of each token.
 
