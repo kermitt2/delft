@@ -20,6 +20,7 @@ from tqdm import tqdm
 from delft.sequenceLabelling.config import ModelConfig, TrainingConfig
 from delft.sequenceLabelling.evaluation import classification_report
 from delft.sequenceLabelling.preprocess import Preprocessor
+from delft.sequenceLabelling.training_state import TrainingState, get_rng_states, set_rng_states
 from delft.sequenceLabelling.windows import join_scored_windows
 from delft.utilities.Utilities import pick_device
 
@@ -131,7 +132,10 @@ class ModelCheckpoint:
             state_dict = model.module.state_dict()
         else:
             state_dict = model.state_dict()
-        torch.save(state_dict, self.filepath)
+        # in one step: the file of a resumable training outlives a training killed while writing it
+        temporary_path = self.filepath + ".tmp"
+        torch.save(state_dict, temporary_path)
+        os.replace(temporary_path, self.filepath)
         logger.info(f"Model saved to {self.filepath}")
 
 
@@ -173,6 +177,9 @@ class Trainer:
         enable_wandb: Whether to log to Weights & Biases
         distributed: Whether to use DistributedDataParallel
         local_rank: Local GPU rank for distributed training
+        training_state: where to keep the state of the training at the end of every epoch, and the
+            state it goes on from when there is one there, see ``delft.sequenceLabelling.training_state``.
+            None, the default, for a training that starts from scratch and keeps nothing.
     """
 
     def __init__(
@@ -187,8 +194,10 @@ class Trainer:
         enable_wandb: bool = False,
         distributed: bool = False,
         local_rank: int = 0,
+        training_state: Optional[TrainingState] = None,
     ):
         self.config = config
+        self.training_state = training_state
         self.training_config = training_config
         self.preprocessor = preprocessor
         self.distributed = distributed
@@ -290,24 +299,110 @@ class Trainer:
 
         checkpoint_filepath = None
         if is_main and valid_loader is not None:
-            checkpoint_filepath = unique_checkpoint_path(
-                self.checkpoint_path, self.config.model_name, DEFAULT_WEIGHT_FILE_NAME
-            )
+            if self.training_state is not None:
+                # kept with the state: a resumed training puts back the best epoch of the run it goes on from
+                os.makedirs(self.training_state.directory, exist_ok=True)
+                checkpoint_filepath = self.training_state.best_weights_path
+            else:
+                checkpoint_filepath = unique_checkpoint_path(
+                    self.checkpoint_path, self.config.model_name, DEFAULT_WEIGHT_FILE_NAME
+                )
         checkpoint = ModelCheckpoint(checkpoint_filepath)
 
+        start_epoch, history, stopped = 0, None, False
+        if self.training_state is not None:
+            if self.training_state.exists():
+                start_epoch, history, stopped = self._restore_training_state(early_stopping, checkpoint)
+            elif is_main:
+                self.training_state.save_model_files(self.config, self.preprocessor)
+
         try:
-            return self._run_epochs(train_loader, valid_loader, callbacks or [], early_stopping, checkpoint, is_main)
+            return self._run_epochs(
+                train_loader,
+                valid_loader,
+                callbacks or [],
+                early_stopping,
+                checkpoint,
+                is_main,
+                start_epoch=start_epoch,
+                history=history,
+                stopped=stopped,
+            )
         finally:
-            # the best weights are a temporary file: the wrapper saves the model
-            remove_file(checkpoint_filepath)
+            # the best weights are a temporary file: the wrapper saves the model. Those of a resumable
+            # training stay with its state until then.
+            if self.training_state is None:
+                remove_file(checkpoint_filepath)
+            if checkpoint_filepath:
+                remove_file(checkpoint_filepath + ".tmp")
 
-    def _run_epochs(self, train_loader, valid_loader, callbacks, early_stopping, checkpoint, is_main):
+    def _restore_training_state(self, early_stopping, checkpoint):
+        """
+        Put the model, the optimizer, the scheduler, early stopping, the best score and the random number
+        generators back as they were at the end of the last epoch the state holds.
+
+        Returns:
+            the number of epochs done, the history of their metrics and whether early stopping ended them
+        """
+        # on the CPU: the state of the random number generators has to be there, and loading the state
+        # dicts moves the rest to the device of the model
+        state = self.training_state.load(map_location="cpu")
+        self._unwrapped_model.load_state_dict(state["model"])
+        self.optimizer.load_state_dict(state["optimizer"])
+        self.scheduler.load_state_dict(state["scheduler"])
+        early_stopping.counter = state["early_stopping"]["counter"]
+        early_stopping.best_score = state["early_stopping"]["best_score"]
+        early_stopping.should_stop = state["early_stopping"]["should_stop"]
+        checkpoint.best_score = state["best_score"]
+        set_rng_states(state["rng"])
+        print(
+            f"Resuming the training from {self.training_state.directory}, after epoch {state['epoch']}"
+            + (f" (best f1 so far: {state['best_score']:.4f})" if state["best_score"] is not None else "")
+        )
+        return state["epoch"], state["history"], state["stopped"]
+
+    def _save_training_state(self, epoch, stopped, early_stopping, checkpoint, history):
+        self.training_state.save(
+            {
+                "epoch": epoch,
+                "stopped": stopped,
+                "model": self._unwrapped_model.state_dict(),
+                "optimizer": self.optimizer.state_dict(),
+                "scheduler": self.scheduler.state_dict(),
+                "early_stopping": {
+                    "counter": early_stopping.counter,
+                    "best_score": early_stopping.best_score,
+                    "should_stop": early_stopping.should_stop,
+                },
+                "best_score": checkpoint.best_score,
+                "history": history,
+                "rng": get_rng_states(),
+            }
+        )
+
+    def _run_epochs(
+        self,
+        train_loader,
+        valid_loader,
+        callbacks,
+        early_stopping,
+        checkpoint,
+        is_main,
+        start_epoch=0,
+        history=None,
+        stopped=False,
+    ):
         checkpoint_filepath = checkpoint.filepath
-        history = {"loss": [], "val_loss": [], "f1": [], "precision": [], "recall": []}
+        if history is None:
+            history = {"loss": [], "val_loss": [], "f1": [], "precision": [], "recall": []}
 
-        best_f1 = 0.0
+        best_f1 = checkpoint.best_score or 0.0
 
-        for epoch in range(self.training_config.max_epoch):
+        if stopped:
+            print(f"The training resumed was stopped early after epoch {start_epoch}: there is nothing left to train")
+            start_epoch = self.training_config.max_epoch
+
+        for epoch in range(start_epoch, self.training_config.max_epoch):
             # Training phase
             self.model.train()
             train_loss = 0.0
@@ -398,13 +493,23 @@ class Trainer:
                 callback(epoch + 1, logs)
 
             # Early stopping
-            if valid_loader is not None and self.training_config.early_stop and early_stopping(val_metrics["f1"]):
+            stop = bool(
+                valid_loader is not None and self.training_config.early_stop and early_stopping(val_metrics["f1"])
+            )
+            if is_main and self.training_state is not None:
+                self._save_training_state(epoch + 1, stop, early_stopping, checkpoint, history)
+            if stop:
                 print(f"Early stopping at epoch {epoch + 1}")
                 break
 
         # Load the best weights back (only on main process); train() removes the file.
         # It is empty when no epoch was validated.
-        if is_main and checkpoint.best_score is not None and os.path.getsize(checkpoint_filepath) > 0:
+        if (
+            is_main
+            and checkpoint.best_score is not None
+            and os.path.isfile(checkpoint_filepath)
+            and os.path.getsize(checkpoint_filepath) > 0
+        ):
             self._unwrapped_model.load_state_dict(torch.load(checkpoint_filepath, map_location=self.device))
 
         # Synchronize all processes after loading
