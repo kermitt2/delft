@@ -102,8 +102,16 @@ A profile is adjusted from the environment:
 | `ITERATIONS` | `train` and `bert` only: chain that many trainings in every task, see below (default: 1). |
 | `BATCH_SIZE` | Batch size of every task (`--batch-size`), in place of the one `grobidTagger` picks for each model. |
 | `MAX_SEQUENCE_LENGTH` | Maximum sequence length of every task (`--max-sequence-length`, `--maxlen` for `license`), in place of the one `grobidTagger` picks for each model and of the 3000 of `header` and `citation` in the `train` profile. |
+| `TRAIN_DIR` | Directory of the `<model>.train` (or `.train.gz`) files to train on, passed with `--input`, in place of the latest `data/sequenceLabelling/grobid/<model>/<model>-YYMMDD.train`. Not for `license`. |
+| `EXTRA_ARGS` | Further options for every training, as one string: `EXTRA_ARGS="--max-epoch 50 --patience 10"`. |
 | `FOLD_COUNT` | Folds of the `nfold` profile, at least 2 (default: 10). |
 | `SUFFIX` | Appended to the name of every model of the run, after the transformer for the `bert` profiles: `SUFFIX=v2` gives `grobid-date-BidLSTM_CRF-v2`. Use it to train a second set without overwriting the first. |
+
+Before submitting, and with `DRY_RUN=true`, the script prints the settings and the training file
+of every model: check there that the run uses the data you expect. It stops when a model named
+in `MODELS`, or any model with `TRAIN_DIR`, has no training file, and when an option of the
+tagger is given as a variable it does not read (`MAX_EPOCH`, `PATIENCE`...), which would
+otherwise be ignored. It warns when a training from scratch replaces a model committed in git.
 
 ### Chained incremental trainings
 
@@ -114,15 +122,20 @@ ITERATIONS=3 TEST_DIR=/netscratch/lfoppiano/delft/data/grobid-test MODELS="heade
 
 With `ITERATIONS=N` (profiles `train` and `bert`), every task trains its model N times in a
 row: the first training starts from scratch (or from the saved model with `INCREMENTAL=true`),
-every next one adds `--incremental` and continues from the model the previous one saved under
-`data/models/sequenceLabelling`. After each training, the model is copied to
-`ITERATION_DIR/iter<N>/<model name>` (default: `data/models/iterations/<profile>_<timestamp>`,
+every next one adds `--incremental` and continues from the copy of the previous one, with
+`--input-model ITERATION_DIR/iter<N-1>`. After each training, the model is copied from
+`data/models/sequenceLabelling` to `ITERATION_DIR/iter<N>/<model name>` (default: `data/models/iterations/<profile>_<timestamp>`,
 relative to the checkout), so that every iteration can be compared and kept. With `TEST_DIR`,
 the copy of every iteration is evaluated on `TEST_DIR/<model>.test` with the `eval` action, or
 on `TEST_DIR/<model>.test.gz` when there is no plain file; a model without a test file is not
 evaluated, and a failed evaluation is reported in the log
 without failing the task. A failed training ends the task. A task runs N trainings: raise
 `TIME_LIMIT` to match. `DRY_RUN=true` lists the commands of every iteration.
+
+To resume a run whose tasks failed or reached their time limit, submit it again with the same
+settings and its `ITERATION_DIR`, which the submission printed: every task goes on after the
+last iteration it finished there. Use a new directory to train on other data or with other
+settings, as finished iterations are not run again.
 
 Every iteration runs with the same options, `BATCH_SIZE` and `MAX_SEQUENCE_LENGTH` included.
 The `config.json` of a model keeps the settings of its first training: an incremental
