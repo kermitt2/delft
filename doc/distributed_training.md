@@ -100,6 +100,8 @@ A profile is adjusted from the environment:
 | `TRANSFORMERS` | Space-separated transformers in place of the five default ones (`bert`, `bert-eval`). |
 | `INCREMENTAL=true` | Add `--incremental` to every task, to continue training the models already saved. |
 | `ITERATIONS` | `train` and `bert` only: chain that many trainings in every task, see below (default: 1). |
+| `BATCH_SIZE` | Batch size of every task (`--batch-size`), in place of the one `grobidTagger` picks for each model. |
+| `MAX_SEQUENCE_LENGTH` | Maximum sequence length of every task (`--max-sequence-length`, `--maxlen` for `license`), in place of the one `grobidTagger` picks for each model and of the 3000 of `header` and `citation` in the `train` profile. |
 | `FOLD_COUNT` | Folds of the `nfold` profile, at least 2 (default: 10). |
 | `SUFFIX` | Appended to the name of every model of the run, after the transformer for the `bert` profiles: `SUFFIX=v2` gives `grobid-date-BidLSTM_CRF-v2`. Use it to train a second set without overwriting the first. |
 
@@ -121,6 +123,13 @@ on `TEST_DIR/<model>.test.gz` when there is no plain file; a model without a tes
 evaluated, and a failed evaluation is reported in the log
 without failing the task. A failed training ends the task. A task runs N trainings: raise
 `TIME_LIMIT` to match. `DRY_RUN=true` lists the commands of every iteration.
+
+Every iteration runs with the same options, `BATCH_SIZE` and `MAX_SEQUENCE_LENGTH` included.
+The `config.json` of a model keeps the settings of its first training: an incremental
+training loads them from the saved model and saves them back, so `config.json` is the same in
+every `iter<N>` and only the weights change. The maximum sequence length, the embedding and
+the architecture of an incremental training are those of `config.json`, whatever the command
+line says, while its batch size, epochs, learning rate and patience come from the command line.
 
 ### Sweeping the hyper-parameters of one model
 

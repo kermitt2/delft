@@ -39,6 +39,11 @@
 #   TEST_DIR           with ITERATIONS > 1, the directory of the <model>.test files, or
 #                      <model>.test.gz when there is no plain one: the model of every
 #                      iteration is evaluated on its file (default: no evaluation)
+#   BATCH_SIZE         batch size of every task of a standard profile (default: the one
+#                      grobidTagger or licenseClassifier picks for each model)
+#   MAX_SEQUENCE_LENGTH  maximum sequence length of every task of a standard profile, in place
+#                      of the 3000 the train profile gives header and citation (default: the
+#                      one grobidTagger picks for each model; --maxlen for the license profile)
 #   FOLD_COUNT         nfold only: folds of the cross-validation of every task (default: 10)
 #   SUFFIX             appended to the model name of every task, after the one the profile
 #                      or the sweep builds (train and train-eval have none by default)
@@ -81,6 +86,8 @@ ITERATIONS=${ITERATIONS:-1}
 ITERATION_DIR=${ITERATION_DIR:-}
 TEST_DIR=${TEST_DIR:-}
 FOLD_COUNT=${FOLD_COUNT:-10}
+BATCH_SIZE=${BATCH_SIZE:-}
+MAX_SEQUENCE_LENGTH=${MAX_SEQUENCE_LENGTH:-}
 SUFFIX=${SUFFIX:-}
 ACTION=${ACTION:-train_eval}
 WANDB=${WANDB:-true}
@@ -121,6 +128,8 @@ if [[ "${1:-}" == __task ]]; then
             --iteration-dir) ITERATION_DIR=$2 ;;
             --test-dir) TEST_DIR=$2 ;;
             --fold-count) FOLD_COUNT=$2 ;;
+            --batch-size) BATCH_SIZE=$2 ;;
+            --max-sequence-length) MAX_SEQUENCE_LENGTH=$2 ;;
             --python-bin) PYTHON_BIN=$2 ;;
             --) shift; TASK_ARGS=("$@"); break ;;
             *) echo "Unknown task setting: $1" >&2; exit 2 ;;
@@ -282,6 +291,17 @@ if ! [[ "$ITERATIONS" =~ ^[0-9]+$ && "$ITERATIONS" -ge 1 ]]; then
     echo "ITERATIONS must be a number of trainings of at least 1, got '$ITERATIONS'" >&2
     exit 2
 fi
+for setting in BATCH_SIZE MAX_SEQUENCE_LENGTH; do
+    value=${!setting}
+    if [[ -n "$value" ]] && ! [[ "$value" =~ ^[0-9]+$ && "$value" -ge 1 ]]; then
+        echo "$setting must be a number of at least 1, got '$value'" >&2
+        exit 2
+    fi
+done
+if [[ "$PROFILE" == sweep && -n "$BATCH_SIZE$MAX_SEQUENCE_LENGTH" ]]; then
+    echo "BATCH_SIZE and MAX_SEQUENCE_LENGTH are for the standard profiles: give a sweep --batch-size and --max-sequence-length" >&2
+    exit 2
+fi
 if ((ITERATIONS > 1)) && [[ "$PROFILE" != train && "$PROFILE" != bert ]]; then
     echo "ITERATIONS > 1 chains plain trainings: only the train and bert profiles, not '$PROFILE'" >&2
     exit 2
@@ -320,6 +340,8 @@ build_task_command() {
 
     embedding_option "$EMBEDDING"
     if [[ "$PROFILE" == license ]]; then
+        [[ -z "$BATCH_SIZE" ]] || extra_args+=(--batch-size "$BATCH_SIZE")
+        [[ -z "$MAX_SEQUENCE_LENGTH" ]] || extra_args+=(--maxlen "$MAX_SEQUENCE_LENGTH")
         CMD=("$PYTHON_BIN" -m delft.applications.licenseClassifier train
              --architecture "$item" "${EMBEDDING_OPTION[@]}" "${extra_args[@]}")
         return
@@ -333,11 +355,13 @@ build_task_command() {
     [[ "$PROFILE" != nfold ]] || extra_args+=(--fold-count "$FOLD_COUNT")
 
     # The two largest models need more data loading workers; for plain training they also get
-    # a longer sequence window.
+    # a longer sequence window, unless MAX_SEQUENCE_LENGTH sets the one of every task.
     if [[ "$model" == header || "$model" == citation ]]; then
         extra_args+=(--num-workers 6)
-        [[ "$PROFILE" != train ]] || extra_args+=(--max-sequence-length 3000)
+        [[ "$PROFILE" != train || -n "$MAX_SEQUENCE_LENGTH" ]] || extra_args+=(--max-sequence-length 3000)
     fi
+    [[ -z "$MAX_SEQUENCE_LENGTH" ]] || extra_args+=(--max-sequence-length "$MAX_SEQUENCE_LENGTH")
+    [[ -z "$BATCH_SIZE" ]] || extra_args+=(--batch-size "$BATCH_SIZE")
 
     CMD=("$PYTHON_BIN" -m delft.applications.grobidTagger "$model" "$action")
     local suffix
@@ -549,7 +573,8 @@ if [[ "$PROFILE" == sweep ]]; then
     done
 else
     TASK_ARGS+=(--embedding "$EMBEDDING" --models "${MODELS[*]}" --items "${ITEMS[*]}" --incremental "$INCREMENTAL" --fold-count "$FOLD_COUNT"
-                --iterations "$ITERATIONS" --iteration-dir "$ITERATION_DIR" --test-dir "$TEST_DIR")
+                --iterations "$ITERATIONS" --iteration-dir "$ITERATION_DIR" --test-dir "$TEST_DIR"
+                --batch-size "$BATCH_SIZE" --max-sequence-length "$MAX_SEQUENCE_LENGTH")
 fi
 
 job_id=$(sbatch --parsable "${SBATCH_OPTS[@]}" "$(readlink -f "$0")" __task "${TASK_ARGS[@]}" | cut -d';' -f1)
