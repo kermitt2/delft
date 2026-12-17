@@ -27,6 +27,7 @@ ARCHITECTURES = (
     "BidGRU_CRF",
     "BidLSTM_CRF_FEATURES",
     "BidLSTM_ChainCRF_FEATURES",
+    "CustomBidLSTM_CRF_FEATURES",
     "BidLSTM_CRF_CASING",
     "BERT",
     "BERT_CRF",

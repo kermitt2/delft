@@ -21,7 +21,7 @@ class ModelConfig(object):
         dropout=0.5,
         recurrent_dropout=0.3,
         use_crf=False,
-        use_chain_crf=False,
+        use_chain_crf=None,
         fold_number=1,
         batch_size=64,
         features_vocabulary_size=DEFAULT_FEATURES_VOCABULARY_SIZE,
@@ -63,6 +63,8 @@ class ModelConfig(object):
         self.recurrent_dropout = recurrent_dropout
 
         self.use_crf = use_crf
+        # which CRF an architecture offering both uses, None for its default; the others
+        # have one CRF and ignore it
         self.use_chain_crf = use_chain_crf
         self.fold_number = fold_number
         self.batch_size = batch_size  # this is the batch size for prediction
