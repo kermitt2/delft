@@ -132,3 +132,36 @@ def test_the_dataset_tagger_evaluates_a_saved_model(fake_model, monkeypatch):
     (model,) = fake_model.built
     assert model.model_name == "datasets-BidLSTM_CRF"
     assert model.calls == ["load", "eval"]
+
+
+@pytest.mark.parametrize(
+    "arguments, features_embedding_size, use_chain_crf",
+    [
+        ([], None, None),
+        (["--features-embedding-size", "0", "--no-chain-crf"], 0, False),
+        (["--chain-crf"], None, True),
+    ],
+)
+def test_the_grobid_tagger_gives_the_features_embedding_size_and_the_crf_to_the_model(
+    arguments, features_embedding_size, use_chain_crf, fake_model, monkeypatch, tmp_path
+):
+    monkeypatch.chdir(tmp_path)
+    x = np.array([["a", "b"]] * 20, dtype=object)
+    y = np.array([["O", "B-x"]] * 20, dtype=object)
+    f = np.array([[["a", "UP"], ["b", "LOW"]]] * 20, dtype=object)
+    monkeypatch.setattr("delft.sequenceLabelling.reader.load_data_and_labels_crf_file", lambda path: (x, y, f))
+    # the script imports both when it runs, from where they are patched here
+    monkeypatch.setattr("delft.sequenceLabelling.Sequence", fake_model)
+    path = importlib.import_module("delft.applications.grobidTagger").__file__
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [path, "date", "train", "--architecture", "CustomBidLSTM_CRF_FEATURES", "--input", "date.train", *arguments],
+    )
+
+    runpy.run_path(path, run_name="__main__")
+
+    (model,) = fake_model.built
+    assert model.kwargs["features_embedding_size"] == features_embedding_size
+    assert model.kwargs["use_chain_crf"] == use_chain_crf
+    assert model.calls == ["train", "save"]
