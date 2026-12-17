@@ -36,8 +36,9 @@
 #   ITERATION_DIR      with ITERATIONS > 1, where the model of every iteration is copied, as
 #                      ITERATION_DIR/iter<N>/<model name>, relative to CONTAINER_WORKDIR unless
 #                      absolute (default: data/models/iterations/<profile>_<timestamp>)
-#   TEST_DIR           with ITERATIONS > 1, the directory of the <model>.test files: the model
-#                      of every iteration is evaluated on its file (default: no evaluation)
+#   TEST_DIR           with ITERATIONS > 1, the directory of the <model>.test files, or
+#                      <model>.test.gz when there is no plain one: the model of every
+#                      iteration is evaluated on its file (default: no evaluation)
 #   FOLD_COUNT         nfold only: folds of the cross-validation of every task (default: 10)
 #   SUFFIX             appended to the model name of every task, after the one the profile
 #                      or the sweep builds (train and train-eval have none by default)
@@ -368,13 +369,27 @@ build_iteration_command() {
     fi
 }
 
-# The evaluation of the copy of iteration `iter` of the task, in the global EVAL_CMD array.
+# The test file of the task in the global TEST_FILE: TEST_DIR/<model>.test, else
+# TEST_DIR/<model>.test.gz (the reader of DeLFT decompresses a .gz file), else empty.
+find_test_file() {
+    TEST_FILE=""
+    local candidate
+    for candidate in "$TEST_DIR/$TASK_MODEL.test" "$TEST_DIR/$TASK_MODEL.test.gz"; do
+        if [[ -f "$candidate" ]]; then
+            TEST_FILE=$candidate
+            return
+        fi
+    done
+}
+
+# The evaluation of the copy of iteration `iter` of the task on TEST_FILE, in the global
+# EVAL_CMD array.
 build_eval_command() {
     local iter=$1
     EVAL_CMD=("$PYTHON_BIN" -m delft.applications.grobidTagger "$TASK_MODEL" eval
               --architecture "$TASK_ARCHITECTURE")
     [[ -z "$TASK_SUFFIX" ]] || EVAL_CMD+=(--suffix "$TASK_SUFFIX")
-    EVAL_CMD+=(--input "$TEST_DIR/$TASK_MODEL.test" --input-model "$ITERATION_DIR/iter$iter")
+    EVAL_CMD+=(--input "$TEST_FILE" --input-model "$ITERATION_DIR/iter$iter")
 }
 
 # Run the ITERATIONS trainings of task `index`, copying and evaluating the model of each.
@@ -398,8 +413,9 @@ run_iterations() {
         cp -r "$saved" "$ITERATION_DIR/iter$iter/"
 
         [[ -n "$TEST_DIR" ]] || continue
-        if [[ ! -f "$TEST_DIR/$TASK_MODEL.test" ]]; then
-            echo ">>> [$label iter $iter] no $TEST_DIR/$TASK_MODEL.test, not evaluated"
+        find_test_file
+        if [[ -z "$TEST_FILE" ]]; then
+            echo ">>> [$label iter $iter] no $TEST_DIR/$TASK_MODEL.test(.gz), not evaluated"
             continue
         fi
         build_eval_command "$iter"
@@ -476,7 +492,7 @@ fi
 if [[ "$DRY_RUN" == true ]]; then
     echo "Profile '$PROFILE'${MODEL:+ on $MODEL}: $TOTAL_TASKS tasks (array spec: $ARRAY_SPEC)"
     if ((ITERATIONS > 1)); then
-        echo "$ITERATIONS iterations per task, copied to $ITERATION_DIR/iter<N>${TEST_DIR:+, evaluated on $TEST_DIR/<model>.test}"
+        echo "$ITERATIONS iterations per task, copied to $ITERATION_DIR/iter<N>${TEST_DIR:+, evaluated on $TEST_DIR/<model>.test(.gz)}"
     fi
     for ((i = 0; i < TOTAL_TASKS; i++)); do
         build_task_command "$i"
@@ -487,9 +503,13 @@ if [[ "$DRY_RUN" == true ]]; then
         for ((iter = 0; iter < ITERATIONS; iter++)); do
             build_iteration_command "$iter"
             printf '%3d.%d  %s\n' "$i" "$iter" "${ITER_CMD[*]}"
-            if [[ -n "$TEST_DIR" ]]; then
+            [[ -n "$TEST_DIR" ]] || continue
+            find_test_file
+            if [[ -n "$TEST_FILE" ]]; then
                 build_eval_command "$iter"
                 printf '%3d.%d  %s\n' "$i" "$iter" "${EVAL_CMD[*]}"
+            else
+                printf '%3d.%d  (no %s, not evaluated)\n' "$i" "$iter" "$TEST_DIR/$TASK_MODEL.test(.gz)"
             fi
         done
     done

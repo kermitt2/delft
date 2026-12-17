@@ -116,8 +116,9 @@ every next one adds `--incremental` and continues from the model the previous on
 `data/models/sequenceLabelling`. After each training, the model is copied to
 `ITERATION_DIR/iter<N>/<model name>` (default: `data/models/iterations/<profile>_<timestamp>`,
 relative to the checkout), so that every iteration can be compared and kept. With `TEST_DIR`,
-the copy of every iteration is evaluated on `TEST_DIR/<model>.test` with the `eval` action; a
-model without a test file is not evaluated, and a failed evaluation is reported in the log
+the copy of every iteration is evaluated on `TEST_DIR/<model>.test` with the `eval` action, or
+on `TEST_DIR/<model>.test.gz` when there is no plain file; a model without a test file is not
+evaluated, and a failed evaluation is reported in the log
 without failing the task. A failed training ends the task. A task runs N trainings: raise
 `TIME_LIMIT` to match. `DRY_RUN=true` lists the commands of every iteration.
 
