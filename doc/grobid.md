@@ -7,7 +7,7 @@
 ```
 usage: grobidTagger.py [-h] [--fold-count FOLD_COUNT] [--seed SEED] [--architecture ARCHITECTURE]
                        [--embedding EMBEDDING] [--transformer TRANSFORMER] [--output OUTPUT]
-                       [--input INPUT] [--incremental] [--input-model INPUT_MODEL]
+                       [--input INPUT] [--resume] [--incremental] [--input-model INPUT_MODEL]
                        [--max-sequence-length MAX_SEQUENCE_LENGTH]
                        [--features-indices FEATURES_INDICES]
                        [--features-vocabulary-size FEATURES_VOCABULARY_SIZE]
@@ -59,6 +59,12 @@ options:
   --output OUTPUT       Directory where to save a trained model.
   --input INPUT         Grobid data file to be used for training (train action), for training and
                         evaluation (train_eval action) or just for evaluation (eval action).
+  --resume              Keep the state of the training at the end of every epoch, and go on from
+                        the state a previous run with the same arguments left, when there is one:
+                        for a training that may be interrupted, as a job that runs out of time or
+                        is preempted. Run it again as it was, --seed included, which the split of
+                        the data depends on. The state is kept in the checkpoint directory and
+                        removed once the model is saved. Not for n-fold training.
   --incremental         training is incremental, starting from existing model if present
   --input-model INPUT_MODEL
                         Where to take the model from, instead of the default models directory: for
@@ -288,6 +294,18 @@ python3 delft/applications/grobidTagger.py citation eval --architecture *name-of
 ### Sequences longer than the model takes
 
 A model labels at most `max_sequence_length` tokens of a sequence (sub-tokens with a transformer, where 512 sub-tokens can be less than 300 words). A longer sequence is truncated when it is labelled: the tokens after the cut are left out of the result, and a warning is logged. It is up to the caller to cut long sequences before sending them.
+
+### Resuming an interrupted training
+
+A training run with `--resume` keeps its state at the end of every epoch, in `<model name>-training-state/` in the checkpoint directory (`data/models/sequenceLabelling/<model name>/`, or the `log_dir` given to `Sequence`): the weights of the model and those of its best epoch so far, the states of the optimizer and of the learning rate scheduler, the counters of early stopping, the states of the random number generators, and the configuration and preprocessor the model was built with. Run again with the same arguments, it goes on from the epoch after the last one done, with the learning rate and the patience it had reached, and ends as it would have without the interruption. With nothing to go on from, it starts from scratch, so the same command serves for the first run and for the following ones, which suits a job requeued after its time limit or a preemption:
+
+```sh
+python delft/applications/grobidTagger.py header train_eval --architecture BidLSTM_CRF_FEATURES --seed 42 --resume
+```
+
+`--seed` is required: the data is split at random, and a training resumed on another split would go on with the weights of the one and the validation set of the other. A state left by a training on other data, or with another architecture or embeddings, is refused rather than resumed. A training that early stopping ended is not trained again: the run puts its best epoch back and saves the model. The state is removed once the model is saved. N-fold training (`--fold-count` above 1) cannot be resumed.
+
+From Python, `Sequence.train(..., resume=True)` does the same, the state being removed by `Sequence.save()`.
 
 ### Training files
 

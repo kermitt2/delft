@@ -33,6 +33,12 @@ from delft.sequenceLabelling.trainer import (
     Scorer,
     Trainer,
 )
+from delft.sequenceLabelling.training_state import (
+    TrainingState,
+    TrainingStateMismatchError,
+    data_fingerprint,
+    training_state_dir,
+)
 from delft.sequenceLabelling.windows import join_scored_windows
 from delft.utilities.cuda_setup import configure_cudnn_for_device, validate_device_arch_compatibility
 from delft.utilities.Embeddings import Embeddings, load_resource_registry
@@ -136,6 +142,8 @@ class Sequence(object):
         self.fold_preprocessors = None
         self.p: Preprocessor = None
         self._tagger = None  # built lazily and reused across tag() calls
+        # the state of the last resumable training, removed once its model is saved
+        self._training_state = None
         self.log_dir = log_dir
         self.embeddings_name = embeddings_name
         self.report_to_wandb = report_to_wandb
@@ -340,8 +348,15 @@ class Sequence(object):
         incremental=False,
         callbacks=None,
         multi_gpu=False,
+        resume=False,
     ):
-        """Train the model."""
+        """Train the model.
+
+        With ``resume``, the state of the training is kept at the end of every epoch, in the checkpoint
+        directory, and a training run again with the same data goes on from the last epoch of the one that
+        was interrupted, as a job that ran out of time, rather than from scratch: see
+        ``delft.sequenceLabelling.training_state``. The state is removed once the model is saved.
+        """
         distributed = False
         local_rank = 0
 
@@ -378,6 +393,7 @@ class Sequence(object):
             callbacks,
             distributed,
             local_rank,
+            resume,
         )
 
         # Cleanup distributed training
@@ -398,6 +414,7 @@ class Sequence(object):
         callbacks=None,
         distributed=False,
         local_rank=0,
+        resume=False,
     ):
         """Internal training implementation."""
         # Import distributed utilities if needed
@@ -411,7 +428,22 @@ class Sequence(object):
         # the characters are those of the text the model reads, which may come from the features
         x_all = text_from_features(x_all, features_all, self.model_config.text_features_indices)
 
-        if incremental:
+        # Use model output directory for checkpoints to keep files organized
+        model_output_dir = os.path.join("data/models/sequenceLabelling/", self.model_config.model_name)
+        checkpoint_dir = self.log_dir or model_output_dir
+
+        training_state = None
+        if resume:
+            training_state = TrainingState(
+                training_state_dir(checkpoint_dir, self.model_config.model_name),
+                data_fingerprint(x_train, y_train, x_valid, y_valid),
+            )
+
+        if training_state is not None and training_state.exists():
+            # the model goes on from the state, whether the training it resumes started from scratch or
+            # from a loaded model
+            self._prepare_for_resume(training_state)
+        elif incremental:
             if self.model is None and self.models is None:
                 print("Error: you must load a model first for incremental training")
                 return
@@ -466,8 +498,6 @@ class Sequence(object):
                 window_stride=self._scoring_window_stride(),
             )
 
-        # Use model output directory for checkpoints to keep files organized
-        model_output_dir = os.path.join("data/models/sequenceLabelling/", self.model_config.model_name)
         if not distributed or is_main_process():
             os.makedirs(model_output_dir, exist_ok=True)
 
@@ -478,14 +508,16 @@ class Sequence(object):
             self.training_config,
             preprocessor=self.p,
             device=str(self.device),
-            checkpoint_path=self.log_dir or model_output_dir,
+            checkpoint_path=checkpoint_dir,
             enable_wandb=self.report_to_wandb,
             distributed=distributed,
             local_rank=local_rank,
+            training_state=training_state,
         )
 
         # Train
         trainer.train(train_loader, valid_loader, callbacks=callbacks)
+        self._training_state = training_state
 
         # Get the unwrapped model back from trainer for saving
         if distributed:
@@ -609,6 +641,31 @@ class Sequence(object):
             trainer.train(train_loader, valid_loader)
 
             self.models.append(fold_model)
+
+    def _prepare_for_resume(self, training_state: TrainingState):
+        """
+        Build the model of the training ``training_state`` holds, from its configuration and preprocessor: its
+        vocabularies, and so the shape of its weights, are those of the data it started with. The trainer
+        puts its weights back.
+        """
+        if not training_state.has_model_files():
+            raise TrainingStateMismatchError(
+                f"The training state in {training_state.directory} has no {CONFIG_FILE_NAME} or "
+                f"{PROCESSOR_FILE_NAME}: remove the directory to train from scratch"
+            )
+        saved_config = ModelConfig.load(training_state.config_path)
+        for name in ("architecture", "embeddings_name", "transformer_name"):
+            saved, asked = getattr(saved_config, name, None), getattr(self.model_config, name, None)
+            if saved != asked:
+                raise TrainingStateMismatchError(
+                    f"The training state in {training_state.directory} is the one of a training with "
+                    f"{name} {saved!r}, not {asked!r}: resume it with the arguments it was started with, or "
+                    "remove the directory to train from scratch"
+                )
+        self.model_config = saved_config
+        self.p = Preprocessor.load(training_state.preprocessor_path)
+        self.model = get_model(self.model_config, len(self.p.vocab_tag), load_pretrained_weights=True)
+        self.model.to(self.device)
 
     def _extend_for_incremental(self, x_all, y_all):
         """
@@ -930,6 +987,11 @@ class Sequence(object):
         save_weights(self.model, weight_path)
         remove_other_weights(directory, weight_file)
         print(f"Model weights saved to {weight_path}")
+
+        if self._training_state is not None:
+            # the training is over and its model saved: there is nothing left to resume
+            self._training_state.remove()
+            self._training_state = None
 
     def load(
         self,
