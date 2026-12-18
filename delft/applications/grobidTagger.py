@@ -240,6 +240,8 @@ def train(
     output_path=None,
     features_indices=None,
     features_vocabulary_size=None,
+    features_embedding_size=None,
+    use_chain_crf=None,
     max_sequence_length=-1,
     batch_size=-1,
     max_epoch=-1,
@@ -312,6 +314,8 @@ def train(
         max_sequence_length=max_sequence_length,
         features_indices=features_indices,
         features_vocabulary_size=features_vocabulary_size,
+        features_embedding_size=features_embedding_size,
+        use_chain_crf=use_chain_crf,
         max_epoch=max_epoch,
         multiprocessing=multiprocessing,
         early_stop=early_stop,
@@ -367,6 +371,8 @@ def train_eval(
     fold_count=1,
     features_indices=None,
     features_vocabulary_size=None,
+    features_embedding_size=None,
+    use_chain_crf=None,
     max_sequence_length=-1,
     batch_size=-1,
     max_epoch=-1,
@@ -447,6 +453,8 @@ def train_eval(
         multiprocessing=multiprocessing,
         features_indices=features_indices,
         features_vocabulary_size=features_vocabulary_size,
+        features_embedding_size=features_embedding_size,
+        use_chain_crf=use_chain_crf,
         transformer_name=transformer,
         report_to_wandb=report_to_wandb,
         wandb_project=wandb_project,
@@ -627,6 +635,7 @@ if __name__ == "__main__":
         "BidLSTM_CRF_CASING",
         "BidLSTM_CRF_FEATURES",
         "BidLSTM_ChainCRF_FEATURES",
+        "CustomBidLSTM_CRF_FEATURES",
     ]
 
     word_embeddings_examples = [
@@ -734,6 +743,22 @@ if __name__ == "__main__":
         type=int,
         default=None,
         help="Maximum number of distinct values of a feature column (default: 12).",
+    )
+    parser.add_argument(
+        "--features-embedding-size",
+        type=int,
+        default=None,
+        help="Size of the vector each token's categorical features are turned into (default: 4). With "
+        + "CustomBidLSTM_CRF_FEATURES, the size their one-hot vector is projected down to, 0 giving the one-hot "
+        + "vector to the BiLSTM unchanged.",
+    )
+    parser.add_argument(
+        "--chain-crf",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="With CustomBidLSTM_CRF_FEATURES, whether its CRF is the ChainCRF (the default) or, with "
+        + "--no-chain-crf, the CRF of the other CRF architectures. The other architectures have a CRF of their own "
+        + "and ignore it.",
     )
     parser.add_argument(
         "--window-stride",
@@ -873,6 +898,8 @@ if __name__ == "__main__":
             output_path=output,
             features_indices=args.features_indices,
             features_vocabulary_size=args.features_vocabulary_size,
+            features_embedding_size=args.features_embedding_size,
+            use_chain_crf=args.chain_crf,
             max_sequence_length=max_sequence_length,
             batch_size=batch_size,
             incremental=incremental,
@@ -926,6 +953,8 @@ if __name__ == "__main__":
             fold_count=args.fold_count,
             features_indices=args.features_indices,
             features_vocabulary_size=args.features_vocabulary_size,
+            features_embedding_size=args.features_embedding_size,
+            use_chain_crf=args.chain_crf,
             max_sequence_length=max_sequence_length,
             batch_size=batch_size,
             incremental=incremental,

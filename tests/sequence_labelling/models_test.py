@@ -223,12 +223,14 @@ class TestBidLSTMCRF:
 
 # The architectures whose Keras counterparts masked padded tokens, via the
 # character embedding's mask_zero=True propagating into the word-level RNN
+# (and CustomBidLSTM_CRF_FEATURES, which masks them the same way)
 TOKEN_MASKED_ARCHITECTURES = [
     "BidLSTM",
     "BidLSTM_CRF",
     "BidGRU_CRF",
     "BidLSTM_CRF_CASING",
     "BidLSTM_CRF_FEATURES",
+    "CustomBidLSTM_CRF_FEATURES",
 ]
 
 
@@ -246,7 +248,7 @@ def _get_inputs(architecture: str, word_input: torch.Tensor, char_input: torch.T
     batch_size, sequence_length = char_input.shape[:2]
     if architecture == "BidLSTM_CRF_CASING":
         inputs["casing_input"] = torch.ones(batch_size, sequence_length, dtype=torch.long)
-    if architecture == "BidLSTM_CRF_FEATURES":
+    if architecture in ("BidLSTM_CRF_FEATURES", "CustomBidLSTM_CRF_FEATURES"):
         inputs["features_input"] = torch.ones(batch_size, sequence_length, 1, dtype=torch.long)
     return inputs
 

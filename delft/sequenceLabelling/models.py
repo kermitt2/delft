@@ -13,6 +13,7 @@ Model architectures implemented:
 - BidGRU_CRF: BiGRU + CRF
 - BidLSTM_CRF_FEATURES: BiLSTM + CRF + discrete features
 - BidLSTM_ChainCRF_FEATURES: BiLSTM + ChainCRF + features
+- CustomBidLSTM_CRF_FEATURES: BiLSTM + ChainCRF or CRF + one-hot features
 - BidLSTM_CRF_CASING: BiLSTM + CRF + casing features
 """
 
@@ -995,6 +996,135 @@ class BidLSTM_ChainCRF_FEATURES(BidLSTM_CRF_FEATURES):
         return predictions
 
 
+def nb_one_hot_features(config: ModelConfig) -> int:
+    """
+    The width of the one-hot vector of the categorical features of a token: a block of
+    ``features_vocabulary_size`` for each feature column, as the features preprocessor
+    numbers the values of the column of rank k from k * features_vocabulary_size + 1.
+    """
+    num_features = len(config.features_indices) if config.features_indices else 1
+    return config.features_vocabulary_size * num_features
+
+
+def to_one_hot_features(features_input: torch.Tensor, width: int) -> torch.Tensor:
+    """
+    The feature indices of each token, ``[batch, seq, num_features]``, as one vector
+    ``[batch, seq, width]`` holding a 1 at the position of each of its values. Index 0,
+    a value not seen when fitting or a padded position, sets nothing: its block stays
+    zero, as a one-hot encoder leaves an unknown value.
+    """
+    one_hot = features_input.new_zeros(*features_input.shape[:2], width + 1, dtype=torch.float)
+    one_hot.scatter_(-1, features_input.long(), 1.0)
+    return one_hot[..., 1:]
+
+
+class CustomBidLSTM_CRF_FEATURES(BaseSequenceLabeler):
+    """
+    BiLSTM + CRF whose categorical features are one-hot encoded rather than embedded.
+
+    Ported from the ``CustomBidLSTM_CRF`` of sciencebeam-trainer-delft. Each feature
+    value of a token is a 1 in its own position of a vector, so that a value is never
+    mixed with another: the vector goes unchanged into the word BiLSTM when
+    ``features_embedding_size`` is 0, and through a dense layer down to
+    ``features_embedding_size`` otherwise, rather than through the embedding and the
+    features BiLSTM of ``BidLSTM_CRF_FEATURES``. The continuous features follow it.
+
+    Its CRF is the ChainCRF unless the configuration sets ``use_chain_crf`` to False;
+    the choice is written back into the configuration, so that the model is loaded
+    with the CRF it was trained with.
+    """
+
+    name = "CustomBidLSTM_CRF_FEATURES"
+    use_crf = True
+    use_chain_crf = True
+
+    def __init__(self, config: ModelConfig, ntags: int = None):
+        super().__init__(config, ntags)
+
+        use_chain_crf = getattr(config, "use_chain_crf", None)
+        self.use_chain_crf = type(self).use_chain_crf if use_chain_crf is None else bool(use_chain_crf)
+        config.use_chain_crf = self.use_chain_crf
+
+        self.char_encoder = CharacterEncoder(
+            config.char_vocab_size,
+            config.char_embedding_size,
+            config.num_char_lstm_units,
+            mask_zero=True,
+        )
+
+        self.one_hot_features_size = nb_one_hot_features(config)
+        features_embedding_size = config.features_embedding_size or 0
+        self.features_dense = (
+            nn.Linear(self.one_hot_features_size, features_embedding_size) if features_embedding_size > 0 else None
+        )
+        features_size = features_embedding_size if self.features_dense is not None else self.one_hot_features_size
+
+        input_size = (
+            config.word_embedding_size + self.char_encoder.output_size + features_size + nb_continuous_features(config)
+        )
+
+        self.bilstm = nn.LSTM(
+            input_size,
+            config.num_word_lstm_units,
+            batch_first=True,
+            bidirectional=True,
+            dropout=config.recurrent_dropout if config.recurrent_dropout else 0,
+        )
+
+        self.dropout = nn.Dropout(config.dropout)
+
+        self.dense = nn.Linear(config.num_word_lstm_units * 2, config.num_word_lstm_units)
+        self.dense2 = nn.Linear(config.num_word_lstm_units, ntags)
+
+        self.crf = ChainCRF(ntags) if self.use_chain_crf else CRF(ntags)
+
+    def encode_features(self, inputs: Dict[str, torch.Tensor]) -> torch.Tensor:
+        """The features of each token as the BiLSTM takes them in."""
+        features_encoded = to_one_hot_features(inputs["features_input"], self.one_hot_features_size)
+        if self.features_dense is not None:
+            features_encoded = self.features_dense(features_encoded)
+        return with_continuous_features(features_encoded, inputs)
+
+    def forward(
+        self, inputs: Dict[str, torch.Tensor], labels: Optional[torch.Tensor] = None
+    ) -> Dict[str, torch.Tensor]:
+        """Forward pass."""
+        word_emb = inputs["word_input"]
+        char_input = inputs["char_input"]
+
+        # the padded positions take no part in the sequence, as in BidLSTM_CRF_FEATURES
+        mask = get_token_mask(char_input)
+
+        char_encoded = self.char_encoder(char_input)
+
+        x = torch.cat([word_emb, char_encoded, self.encode_features(inputs)], dim=-1)
+        x = self.dropout(x)
+
+        lstm_out = run_masked_lstm(self.bilstm, x, mask)
+        lstm_out = self.dropout(lstm_out)
+
+        x = torch.tanh(self.dense(lstm_out))
+        emissions = self.dense2(x)
+
+        outputs = {"logits": emissions}
+
+        if labels is not None:
+            outputs["loss"] = self.crf(emissions, labels, mask=mask)
+
+        return outputs
+
+    def decode(self, inputs: Dict[str, torch.Tensor]) -> List[List[int]]:
+        """Decode using Viterbi."""
+        with torch.no_grad():
+            mask = get_token_mask(inputs["char_input"])
+            outputs = self.forward(inputs)
+            predictions = self.crf.decode(outputs["logits"], mask=mask)
+        # a masked decode of the CRF returns only the real positions; callers expect one
+        # tag per position, so the padding is filled back in
+        sequence_length = outputs["logits"].shape[1]
+        return [tags + [0] * (sequence_length - len(tags)) for tags in predictions]
+
+
 class BidLSTM_CRF_CASING(BaseSequenceLabeler):
     """
     BiLSTM + CRF with casing features.
@@ -1586,6 +1716,7 @@ MODEL_REGISTRY = {
     "BidGRU_CRF": BidGRU_CRF,
     "BidLSTM_CRF_FEATURES": BidLSTM_CRF_FEATURES,
     "BidLSTM_ChainCRF_FEATURES": BidLSTM_ChainCRF_FEATURES,
+    "CustomBidLSTM_CRF_FEATURES": CustomBidLSTM_CRF_FEATURES,
     "BidLSTM_CRF_CASING": BidLSTM_CRF_CASING,
     # BERT models
     "BERT": BERT,

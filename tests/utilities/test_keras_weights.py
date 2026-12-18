@@ -53,6 +53,8 @@ INPUT_NAMES = {
 
 SEQUENCE_ARCHITECTURES = sorted(os.listdir(os.path.join(FIXTURES, "sequenceLabelling")))
 CLASSIFIER_ARCHITECTURES = sorted(os.listdir(os.path.join(FIXTURES, "textClassification")))
+# the sequence labelling architectures DeLFT 0.x did not have, of which there is no Keras model to read
+SEQUENCE_ARCHITECTURES_SINCE_DELFT_1 = {"CustomBidLSTM_CRF_FEATURES"}
 
 
 def sequence_fixture(architecture):
@@ -94,7 +96,7 @@ LSTM_OVER_THE_PADDING = {"BERT_CRF_FEATURES"}
 
 class TestSequenceLabellingModels:
     def test_every_architecture_of_delft_1_has_a_fixture(self):
-        assert set(SEQUENCE_ARCHITECTURES) == set(SEQUENCE_MODELS)
+        assert set(SEQUENCE_ARCHITECTURES) == set(SEQUENCE_MODELS) - SEQUENCE_ARCHITECTURES_SINCE_DELFT_1
 
     @pytest.mark.parametrize("architecture", SEQUENCE_ARCHITECTURES)
     def test_scores_are_those_of_keras(self, architecture):

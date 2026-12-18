@@ -106,7 +106,7 @@ def test_a_model_whose_score_stops_improving_is_still_stopped(tmp_path, monkeypa
 
 
 def test_every_architecture_is_covered():
-    assert len(MODEL_REGISTRY) == 15
+    assert len(MODEL_REGISTRY) == 16
 
 
 class TestCheckpoint:

@@ -112,6 +112,8 @@ class Sequence(object):
         multiprocessing=True,
         features_indices=None,
         features_vocabulary_size: int = None,
+        features_embedding_size: int = None,
+        use_chain_crf: bool = None,
         transformer_name: str = None,
         report_to_wandb=False,
         wandb_project: str = None,
@@ -199,6 +201,12 @@ class Sequence(object):
             batch_size=batch_size,
             features_indices=features_indices,
             features_vocabulary_size=features_vocabulary_size or ModelConfig.DEFAULT_FEATURES_VOCABULARY_SIZE,
+            features_embedding_size=(
+                ModelConfig.DEFAULT_FEATURES_EMBEDDING_SIZE
+                if features_embedding_size is None
+                else features_embedding_size
+            ),
+            use_chain_crf=use_chain_crf,
             transformer_name=transformer_name,
             window_stride=window_stride,
             text_features_indices=text_features_indices,
