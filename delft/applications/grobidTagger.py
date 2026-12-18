@@ -34,37 +34,31 @@ def find_latest_train_file(model: str) -> str:
     """
     Find the latest training file for the given model based on the date in the filename.
 
-    Files are expected to have names like: {model}-YYMMDD.train or {model}-YYMMDD.train.gz
-    (a training file over the file size limit of GitHub is kept gzipped). On ties, the plain
-    .train is preferred over the .gz to avoid decompression overhead.
-
+    Files are expected to have names like: {model}-YYMMDD.train
     Returns the path to the latest file, or None if no files found.
     """
     data_dir = f"data/sequenceLabelling/grobid/{model}"
     if not os.path.exists(data_dir):
         return None
 
-    # Pattern: model-YYMMDD.train  or  model-YYMMDD.train.gz
-    pattern = re.compile(rf"^{re.escape(model)}-(\d{{6}})\.train(\.gz)?$")
+    # Pattern: model-YYMMDD.train
+    pattern = re.compile(rf"^{re.escape(model)}-(\d{{6}})\.train$")
 
     latest_file = None
     latest_date = None
-    latest_is_gz = True
 
     for filename in os.listdir(data_dir):
         match = pattern.match(filename)
         if match:
             date_str = match.group(1)
-            is_gz = match.group(2) is not None
             try:
                 # Parse YYMMDD format
                 date = datetime.strptime(date_str, "%y%m%d")
+                if latest_date is None or date > latest_date:
+                    latest_date = date
+                    latest_file = os.path.join(data_dir, filename)
             except ValueError:
                 continue
-            if latest_date is None or date > latest_date or (date == latest_date and latest_is_gz and not is_gz):
-                latest_date = date
-                latest_is_gz = is_gz
-                latest_file = os.path.join(data_dir, filename)
 
     return latest_file
 
@@ -156,8 +150,7 @@ def configure(
             if batch_size == -1:
                 batch_size = 30
         elif model == "header":
-            if max_epoch == -1:
-                max_epoch = 80
+            max_epoch = 80
             if max_sequence_length == -1:
                 max_sequence_length = 2500
             if batch_size == -1:
