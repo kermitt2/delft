@@ -9,7 +9,7 @@ from datetime import datetime
 
 from sklearn.model_selection import train_test_split
 
-from delft.sequenceLabelling import Sequence
+from delft.sequenceLabelling import Sequence, feature_widths
 from delft.sequenceLabelling.reader import load_data_and_labels_crf_file
 from delft.utilities.model_names import GROBID_PREFIX, build_model_name, validate_suffix
 from delft.utilities.Utilities import longest_row, parse_number_ranges, set_random_seed, t_or_f
@@ -231,6 +231,30 @@ def configure(
 # train a GROBID model with all available data
 
 
+def keep_consistent_feature_widths(
+    x_all,
+    y_all,
+    f_all,
+    architecture,
+    features_indices,
+    continuous_features_indices,
+    text_features_indices,
+    mode,
+):
+    """
+    The training documents to use, after ``mode`` was applied to the number of their
+    feature columns (see ``delft.sequenceLabelling.feature_widths``).
+    """
+    columns = feature_widths.read_columns(
+        architecture,
+        features_indices=features_indices,
+        continuous_features_indices=continuous_features_indices,
+        text_features_indices=text_features_indices,
+    )
+    keep = feature_widths.check_feature_widths(f_all, columns, mode=mode, description="training documents")
+    return feature_widths.keep_documents(keep, x_all, y_all, f_all)
+
+
 def train(
     model,
     embeddings_name=None,
@@ -257,6 +281,7 @@ def train(
     window_stride=None,
     text_features_indices=None,
     continuous_features_indices=None,
+    feature_widths_mode=feature_widths.DEFAULT_MODE,
 ):
     short_model_name = model
     print("Loading data...")
@@ -266,6 +291,16 @@ def train(
             raise ValueError(f"No training file found for model '{model}' in data/sequenceLabelling/grobid/{model}/")
         print(f"Using latest training file: {input_path}")
     x_all, y_all, f_all = load_data_and_labels_crf_file(input_path)
+    x_all, y_all, f_all = keep_consistent_feature_widths(
+        x_all,
+        y_all,
+        f_all,
+        architecture,
+        features_indices,
+        continuous_features_indices,
+        text_features_indices,
+        feature_widths_mode,
+    )
 
     print(len(x_all), "total sequences")
 
@@ -384,6 +419,7 @@ def train_eval(
     window_stride=None,
     text_features_indices=None,
     continuous_features_indices=None,
+    feature_widths_mode=feature_widths.DEFAULT_MODE,
 ):
     short_model_name = model
     print("Loading data...")
@@ -393,6 +429,16 @@ def train_eval(
             raise ValueError(f"No training file found for model '{model}' in data/sequenceLabelling/grobid/{model}/")
         print(f"Using latest training file: {input_path}")
     x_all, y_all, f_all = load_data_and_labels_crf_file(input_path)
+    x_all, y_all, f_all = keep_consistent_feature_widths(
+        x_all,
+        y_all,
+        f_all,
+        architecture,
+        features_indices,
+        continuous_features_indices,
+        text_features_indices,
+        feature_widths_mode,
+    )
 
     set_random_seed(seed)
     x_train_all, x_eval, y_train_all, y_eval, f_train_all, f_eval = train_test_split(
@@ -530,6 +576,7 @@ def eval_(
     wandb_project=None,
     suffix=None,
     input_model_path=None,
+    feature_widths_mode=feature_widths.DEFAULT_MODE,
 ):
     print("Loading data...")
     if input_path is None:
@@ -555,6 +602,17 @@ def eval_(
         model.load(input_model_path)
     else:
         model.load()
+
+    # the evaluation documents are held to the columns the model was trained on
+    keep = feature_widths.check_feature_widths(
+        f_all,
+        feature_widths.model_read_columns(model.model_config, model.p),
+        mode=feature_widths_mode,
+        description="evaluation documents",
+    )
+    x_all, y_all, f_all = feature_widths.keep_documents(keep, x_all, y_all, f_all)
+    if keep is not None:
+        print(len(x_all), "evaluation sequences kept")
 
     # Initialize wandb for eval if requested
     if report_to_wandb:
@@ -758,6 +816,16 @@ if __name__ == "__main__":
         help="Columns of the training file that hold numbers, given to a FEATURES architecture as numbers scaled "
         + "to [0, 1] rather than as categories, the token being column 0, e.g. 20,21.",
     )
+    parser.add_argument(
+        feature_widths.OPTION_NAME,
+        choices=feature_widths.MODES,
+        default=feature_widths.DEFAULT_MODE,
+        help="What to do when the documents of the input file do not all have the same number of feature columns, "
+        "as when they come from different versions of the GROBID features: accept them all (the default), fail, or "
+        "drop the documents without the feature columns read, or, when all of them are read, those without the "
+        "number of columns most documents have. The documents evaluated are held to the columns the model was "
+        "trained on.",
+    )
     parser.add_argument("--batch-size", type=int, default=-1, help="batch-size parameter to be used.")
     parser.add_argument(
         "--patience",
@@ -890,6 +958,7 @@ if __name__ == "__main__":
             window_stride=args.window_stride,
             text_features_indices=args.text_features_indices,
             continuous_features_indices=args.continuous_features_indices,
+            feature_widths_mode=args.on_inconsistent_feature_widths,
         )
 
     if action == Tasks.EVAL:
@@ -911,6 +980,7 @@ if __name__ == "__main__":
             wandb_project=wandb_project,
             suffix=suffix,
             input_model_path=input_model_path,
+            feature_widths_mode=args.on_inconsistent_feature_widths,
         )
 
     if action == Tasks.TRAIN_EVAL:
@@ -943,6 +1013,7 @@ if __name__ == "__main__":
             window_stride=args.window_stride,
             text_features_indices=args.text_features_indices,
             continuous_features_indices=args.continuous_features_indices,
+            feature_widths_mode=args.on_inconsistent_feature_widths,
         )
 
     if action == Tasks.TAG:

@@ -14,6 +14,7 @@ usage: grobidTagger.py [-h] [--fold-count FOLD_COUNT] [--seed SEED] [--architect
                        [--window-stride WINDOW_STRIDE]
                        [--text-features-indices TEXT_FEATURES_INDICES]
                        [--continuous-features-indices CONTINUOUS_FEATURES_INDICES]
+                       [--on-inconsistent-feature-widths {accept,fail,drop}]
                        [--batch-size BATCH_SIZE] [--patience PATIENCE]
                        [--learning-rate LEARNING_RATE] [--max-epoch MAX_EPOCH]
                        [--early-stop EARLY_STOP] [--multi-gpu] [--wandb]
@@ -89,6 +90,13 @@ options:
                         Columns of the training file that hold numbers, given to a FEATURES
                         architecture as numbers scaled to [0, 1] rather than as categories, the
                         token being column 0, e.g. 20,21.
+  --on-inconsistent-feature-widths {accept,fail,drop}
+                        What to do when the documents of the input file do not all have the same
+                        number of feature columns, as when they come from different versions of the
+                        GROBID features: accept them all (the default), fail, or drop the documents
+                        without the feature columns read, or, when all of them are read, those
+                        without the number of columns most documents have. The documents evaluated
+                        are held to the columns the model was trained on.
   --batch-size BATCH_SIZE
                         batch-size parameter to be used.
   --patience PATIENCE   patience, number of extra epochs to perform after the best epoch before
@@ -309,6 +317,16 @@ python3 delft/applications/grobidTagger.py header train --architecture BidLSTM_C
 ```
 
 Exactly these columns are then used. If one of them has more distinct values than the limit, the training stops with an error naming it, rather than going on without the column; raise the limit with `--features-vocabulary-size` to keep it. From Python, these are `Sequence(..., features_indices=[...], features_vocabulary_size=...)`.
+
+### Training files of different feature schemas
+
+The meaning of a feature column is its position, so the documents of a training file are expected to have the same number of columns. A file can however mix versions of the GROBID features, a column having been added in between. `--on-inconsistent-feature-widths` says what to do then:
+
+- `accept` (the default) keeps every document, as DeLFT always did, and prints the widths and how many documents have each. Without `--features-indices`, the columns are taken up to the narrowest document;
+- `fail` stops, naming the widths and how many documents have each;
+- `drop` leaves out the documents without the feature columns read (`--features-indices`, `--continuous-features-indices`, `--text-features-indices`), or, when every column is read, those that do not have the number of columns most documents have.
+
+The training documents are checked before they are split into training, validation and evaluation sets. With the `eval` action, the documents are checked against the columns the model was trained on. A document whose rows lack some of these columns is evaluated or labelled with them as unseen values, and a warning counts such rows.
 
 ### Training sequences longer than `--max-sequence-length`
 

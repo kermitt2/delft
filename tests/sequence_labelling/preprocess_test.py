@@ -9,6 +9,7 @@ from delft.sequenceLabelling.preprocess import (
     Preprocessor,
     to_vector_single,
 )
+from delft.utilities import preprocess as utilities_preprocess
 
 LOGGER = logging.getLogger(__name__)
 
@@ -195,6 +196,51 @@ class TestFeaturesPreprocessor:
         features_length = len(preprocessor.features_indices)
         assert features_length == 1
         assert all_close(features_transformed, [[[1], [2], [3]]])
+
+    def test_should_keep_the_columns_of_rows_narrower_than_the_fitted_ones(self):
+        # a row without the last fitted column, as in the files of an older GROBID feature schema:
+        # the missing column is an unseen value, and the vector keeps one entry per fitted column
+        preprocessor = FeaturesPreprocessor(features_indices=[0, 1, 2])
+        preprocessor.fit([[[FEATURE_VALUE_1, FEATURE_VALUE_2, FEATURE_VALUE_3]]])
+        features_transformed = preprocessor.transform([[[FEATURE_VALUE_1, FEATURE_VALUE_2]]])
+        assert features_transformed.shape == (1, 1, 3)
+        assert features_transformed.tolist() == [[[1, 13, 0]]]
+
+    def test_should_transform_a_document_mixing_row_widths(self):
+        preprocessor = FeaturesPreprocessor(features_indices=[0, 1, 2])
+        preprocessor.fit([[[FEATURE_VALUE_1, FEATURE_VALUE_2, FEATURE_VALUE_3]]])
+        features_transformed = preprocessor.transform(
+            [[[FEATURE_VALUE_1, FEATURE_VALUE_2, FEATURE_VALUE_3], [FEATURE_VALUE_1, FEATURE_VALUE_2]]]
+        )
+        assert features_transformed.tolist() == [[[1, 13, 25], [1, 13, 0]]]
+
+    def test_should_warn_about_rows_narrower_than_the_fitted_columns(self, caplog, monkeypatch):
+        monkeypatch.setattr(utilities_preprocess, "_NARROWER_ROWS_WARNED", set())
+        preprocessor = FeaturesPreprocessor(features_indices=[0, 1, 2])
+        preprocessor.fit([[[FEATURE_VALUE_1, FEATURE_VALUE_2, FEATURE_VALUE_3]]])
+        with caplog.at_level(logging.WARNING):
+            preprocessor.transform([[[FEATURE_VALUE_1, FEATURE_VALUE_2], [FEATURE_VALUE_1]]])
+        warnings = [record for record in caplog.records if record.levelno == logging.WARNING]
+        assert len(warnings) == 1
+        assert "2 of 2 rows" in warnings[0].getMessage()
+
+    def test_should_warn_about_narrower_rows_once_not_for_every_sequence(self, caplog, monkeypatch):
+        # the data loader transforms the features a sequence at a time
+        monkeypatch.setattr(utilities_preprocess, "_NARROWER_ROWS_WARNED", set())
+        preprocessor = FeaturesPreprocessor(features_indices=[0, 1, 2])
+        preprocessor.fit([[[FEATURE_VALUE_1, FEATURE_VALUE_2, FEATURE_VALUE_3]]])
+        with caplog.at_level(logging.WARNING):
+            for _ in range(3):
+                preprocessor.transform([[[FEATURE_VALUE_1, FEATURE_VALUE_2]]])
+        assert len([record for record in caplog.records if record.levelno == logging.WARNING]) == 1
+
+    def test_should_not_save_whether_it_warned(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(utilities_preprocess, "_NARROWER_ROWS_WARNED", set())
+        preprocessor = FeaturesPreprocessor(features_indices=[0, 1, 2])
+        preprocessor.fit([[[FEATURE_VALUE_1, FEATURE_VALUE_2, FEATURE_VALUE_3]]])
+        before = dict(vars(preprocessor))
+        preprocessor.transform([[[FEATURE_VALUE_1, FEATURE_VALUE_2]]])
+        assert vars(preprocessor).keys() == before.keys()
 
     def test_serialize_to_json(self, tmp_path):
         preprocessor = FeaturesPreprocessor(features_indices=[1])

@@ -165,14 +165,12 @@ def _reference_row(value_list, features_indices, features_map_to_index):
 
     ``_map_feature_row`` hoists the index resolution out of this loop because
     it runs for every token of every tagged sequence; this pins the two forms
-    to the same output.
+    to the same output. A selected position past the end of the row is an
+    unseen value: the row keeps one entry per selected position.
     """
     return [
-        features_map_to_index[index][value]
-        if index in features_map_to_index and value in features_map_to_index[index]
-        else 0
-        for index, value in enumerate(value_list)
-        if index in features_indices
+        features_map_to_index.get(index, {}).get(value_list[index], 0) if index < len(value_list) else 0
+        for index in sorted(set(features_indices))
     ]
 
 

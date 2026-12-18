@@ -184,11 +184,45 @@ def _map_feature_row(value_list, lookups):
     Map one token's raw feature row to its index vector.
 
     ``lookups`` is the (position, value->index mapping) pairs to keep, in
-    ascending position order. ``width`` stands in for the enumerate() this
-    replaces: a position past the end of the row is simply not emitted.
+    ascending position order. A position past the end of the row, in a row
+    narrower than the ones the features were fitted on, is an unseen value: the
+    vector keeps one entry per fitted column, whatever the width of the row.
     """
     width = len(value_list)
-    return [mapping.get(value_list[index], 0) for index, mapping in lookups if index < width]
+    return [mapping.get(value_list[index], 0) if index < width else 0 for index, mapping in lookups]
+
+
+# the numbers of columns already warned about: the features of a training or of a tagging are transformed a
+# sequence at a time, which would repeat the warning for every sequence of a corpus of narrower rows
+_NARROWER_ROWS_WARNED = set()
+
+
+def warn_about_narrower_rows(X, required_width):
+    """
+    Log how many rows of the documents given lack some of the ``required_width``
+    columns the features read: they are taken as unseen values, which is what a
+    model trained on wider rows, from another feature schema, then sees in their
+    place. Logged once per process for a number of columns.
+    """
+    if required_width in _NARROWER_ROWS_WARNED:
+        return
+    nb_rows = 0
+    narrower = []
+    for document in X:
+        for row in document:
+            nb_rows += 1
+            if len(row) < required_width:
+                narrower.append(len(row))
+    if narrower:
+        _NARROWER_ROWS_WARNED.add(required_width)
+        LOGGER.warning(
+            "Features: %d of %d rows have fewer than the %d columns the features read (narrowest: %d); "
+            "their missing columns are taken as unseen values. Not logged again for other documents",
+            len(narrower),
+            nb_rows,
+            required_width,
+            min(narrower),
+        )
 
 
 def to_number(value):
@@ -532,6 +566,8 @@ class FeaturesPreprocessor(BaseEstimator, TransformerMixin):
         ]
 
         features_vector = [[_map_feature_row(value_list, lookups) for value_list in document] for document in X]
+        if lookups:
+            warn_about_narrower_rows(X, lookups[-1][0] + 1)
 
         features_count = len(self.features_indices)
 
