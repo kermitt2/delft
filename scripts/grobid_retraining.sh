@@ -22,8 +22,36 @@
 #   ARRAY_SPEC=2,3 scripts/grobid_retraining.sh        # re-run two tasks of the array
 #   TASKS="header header-article-light header-article-light-ref" BATCH_SIZE=4 MAX_SEQUENCE_LENGTH=3000 \
 #       scripts/grobid_retraining.sh                    # other batch size and length for these tasks
+#   EXTRA_ARGS="--max-epoch 80 --patience 10" scripts/grobid_retraining.sh   # more grobidTagger options
+#   EXTRA_ARGS="--early-stop false --max-epoch 40" scripts/grobid_retraining.sh   # fixed epoch count
+#   INCREMENTAL_ITERATIONS=0 scripts/grobid_retraining.sh   # one training from scratch, no --incremental
 # and once done, for GROBID:
-#   cp -r $OUTPUT_DIR/header-BidLSTM_ChainCRF_FEATURES grobid/grobid-home/models/
+#   cp -r $OUTPUT_DIR/iter2/header-BidLSTM_ChainCRF_FEATURES grobid/grobid-home/models/
+#
+# Output layout:
+#   OUTPUT_DIR/<model>-<architecture>/          working copy: every iteration loads and overwrites it;
+#                                               the same as the last iteration once the task is done
+#   OUTPUT_DIR/iter<N>/<model>-<architecture>/  the model at the end of iteration N, complete
+#                                               (config.json, preprocessor.json, model_weights.hdf5) and
+#                                               loadable by GROBID as is; present once N is done
+#   Every saved model has the weights of the last epoch, `patience` epochs after the best one: DeLFT
+#   0.4.7 does not restore the best weights at early stopping (the shipped models were trained alike).
+#
+# Notes:
+#   - Re-running some tasks: OUTPUT_DIR defaults to the date of submission, so set it to the folder of
+#     the first run, or the new models land in a folder of today's date.
+#   - The validation F1 in the logs does not compare iterations: every training draws a new, unseeded
+#     90/10 train/validation split of the training file, so iteration N is validated partly on data the
+#     earlier iterations trained on. Compare on TEST_DIR, or better end to end in GROBID.
+#   - The training file is the latest data/sequenceLabelling/grobid/<model>/<model>-YYMMDD.train(.gz);
+#     older files stay in the folder but are not read.
+#   - Epoch limit: 80 for header, 60 for the other models, both overridable with --max-epoch in
+#     EXTRA_ARGS. Training stops earlier, `patience` (default 5) epochs after the best validation F1.
+#   - EXTRA_ARGS is split on whitespace, quotes are not interpreted: a value cannot contain a space.
+#     The same options go to every selected task and every iteration; submit separately for
+#     different ones. BATCH_SIZE and MAX_SEQUENCE_LENGTH do the same for these two values, checked.
+#   - The tasks must run the TensorFlow code of this branch (master, DeLFT 0.4.7): GROBID loads its
+#     model_weights.hdf5. Models trained with the PyTorch code of dev do not load in GROBID.
 #
 # Environment overrides:
 #   TASKS                   space-separated subset of the tasks, as model or model:architecture
@@ -37,6 +65,8 @@
 #   TEST_DIR                directory of the <model>.test files; unset, nothing is evaluated
 #   WANDB                   when "true", log the trainings to Weights and Biases
 #   EXTRA_ARGS              further options of grobidTagger for every training, as one string
+#                           (see grobidTagger --help, e.g. --max-epoch, --patience, --early-stop,
+#                           --learning-rate)
 #   MAX_PARALLEL_JOBS       maximum number of array tasks running at once (default: 14)
 #   ARRAY_SPEC              SLURM array index spec (default: every task, "0-<N-1>")
 #   DRY_RUN                 when "true", print the commands of every task instead of submitting
