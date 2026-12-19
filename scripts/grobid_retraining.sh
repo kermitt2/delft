@@ -101,6 +101,8 @@ TASK_TABLE=(
     "header-article-light      BidLSTM_CRF_FEATURES       3  3500"
     "header-article-light-ref  BidLSTM_ChainCRF_FEATURES  3  3500"
     "header-article-light-ref  BidLSTM_CRF_FEATURES       3  3500"
+    "funding-acknowledgement   BidLSTM_CRF_FEATURES       30  800"
+    "funding-acknowledgement   BidLSTM_ChainCRF_FEATURES  30  800"
 )
 # the largest models get more data loading workers
 MANY_WORKERS_MODELS=" header citation header-article-light header-article-light-ref "
