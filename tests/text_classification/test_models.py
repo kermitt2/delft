@@ -5,6 +5,7 @@ Tests for text classification models in delft/textClassification/models.py
 import logging
 
 import numpy as np
+import pytest
 import torch
 
 from delft.textClassification.models import (
@@ -324,3 +325,30 @@ class TestKerasInitialisation:
         ]:
             assert MODEL_REGISTRY[architecture].optimizer_name == optimizer
             assert MODEL_REGISTRY[architecture].max_grad_norm == max_grad_norm
+
+
+class TestRecurrentLayersDropout:
+    """The dropout of nn.LSTM and nn.GRU does nothing in a single layer: Keras dropped inputs and state."""
+
+    @pytest.mark.parametrize(
+        "architecture", ["lstm", "bidLstm_simple", "cnn2", "cnn3", "lstm_cnn", "gru", "gru_simple", "gru_lstm"]
+    )
+    def test_the_recurrent_layers_drop_their_inputs_and_state(self, architecture):
+        config = MockModelConfig(dropout_rate=0.4)
+        config.architecture = architecture
+        model = getModel(config, MockTrainingConfig())
+        layers = [module for module in model.modules() if isinstance(module, torch.nn.RNNBase)]
+        assert layers
+        for layer in layers:
+            assert (layer.input_dropout, layer.recurrent_dropout) == (0.4, 0.4)
+
+        model.train()
+        outputs = model(torch.randn(2, 50, 100), torch.zeros(2, 3))
+        outputs["loss"].backward()
+        for layer in layers:
+            assert all(torch.count_nonzero(parameter.grad) for parameter in layer.parameters())
+
+    def test_the_gru_of_cnn_has_no_dropout_as_under_keras(self):
+        config = MockModelConfig()
+        config.architecture = "cnn"
+        assert type(getModel(config, MockTrainingConfig()).gru) is torch.nn.GRU
