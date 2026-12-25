@@ -24,6 +24,7 @@ import torch.nn as nn
 
 from delft.sequenceLabelling.config import ModelConfig
 from delft.utilities.crf_pytorch import CRF, ChainCRF
+from delft.utilities.recurrent import KerasDropoutGRU, KerasDropoutLSTM
 from delft.utilities.transformer_models import load_transformer
 
 
@@ -51,7 +52,7 @@ class CharacterEncoder(nn.Module):
         mask_zero: bool = False,
     ):
         super().__init__()
-        self.char_embeddings = nn.Embedding(char_vocab_size, char_embedding_size, padding_idx=0)
+        self.char_embeddings = keras_embedding(char_vocab_size, char_embedding_size)
         self.bilstm = nn.LSTM(char_embedding_size, hidden_size, batch_first=True, bidirectional=True)
         self.output_size = hidden_size * 2
         self.mask_zero = mask_zero
@@ -121,11 +122,30 @@ def grow_char_embeddings(model: nn.Module, size: int) -> None:
     for module in model.modules():
         embeddings = getattr(module, "char_embeddings", None)
         if isinstance(embeddings, nn.Embedding) and embeddings.num_embeddings < size:
-            grown = nn.Embedding(size, embeddings.embedding_dim, padding_idx=embeddings.padding_idx)
+            grown = keras_embedding(size, embeddings.embedding_dim)
             grown.to(device=embeddings.weight.device, dtype=embeddings.weight.dtype)
             with torch.no_grad():
                 grown.weight[: embeddings.num_embeddings] = embeddings.weight
             module.char_embeddings = grown
+
+
+def keras_embedding(vocab_size: int, embedding_size: int) -> nn.Embedding:
+    """Embeddings of characters, casings or discrete features, initialised like the Keras ones
+    they replace, the row 0 of the padding staying at zero.
+
+    Keras drew them uniformly in [-0.05, 0.05], PyTorch draws them from N(0, 1), twenty
+    times as spread, and the trained PyTorch models were still at that spread, where the
+    Keras ones had moved to about 0.07. From N(0, 1), the feature embeddings left the
+    layout features ignored, and the character embeddings left a character encoding that
+    the models could not do without the word embeddings: a reference segmenter given
+    words that the embeddings do not know, as the glued words of some PDFs, found 21% of
+    the references where the Keras one found 88%.
+    """
+    embeddings = nn.Embedding(vocab_size, embedding_size, padding_idx=0)
+    with torch.no_grad():
+        nn.init.uniform_(embeddings.weight, -0.05, 0.05)
+        embeddings.weight[0].zero_()
+    return embeddings
 
 
 def get_token_mask(char_input: torch.Tensor) -> torch.Tensor:
@@ -172,7 +192,7 @@ class CharacterCNNEncoder(nn.Module):
         kernel_size: int = 3,
     ):
         super().__init__()
-        self.char_embeddings = nn.Embedding(char_vocab_size, char_embedding_size, padding_idx=0)
+        self.char_embeddings = keras_embedding(char_vocab_size, char_embedding_size)
         self.conv = nn.Conv1d(char_embedding_size, num_filters, kernel_size, padding="same")
         self.output_size = num_filters
 
@@ -305,12 +325,12 @@ class BidLSTM(BaseSequenceLabeler):
         input_size = config.word_embedding_size + self.char_encoder.output_size
 
         # Main BiLSTM
-        self.bilstm = nn.LSTM(
+        self.bilstm = KerasDropoutLSTM(
             input_size,
             config.num_word_lstm_units,
             batch_first=True,
             bidirectional=True,
-            dropout=config.recurrent_dropout if config.recurrent_dropout else 0,
+            recurrent_dropout=config.recurrent_dropout or 0.0,
         )
 
         self.dropout = nn.Dropout(config.dropout)
@@ -392,12 +412,12 @@ class BidLSTM_CRF(BaseSequenceLabeler):
         input_size = config.word_embedding_size + self.char_encoder.output_size
 
         # Main BiLSTM
-        self.bilstm = nn.LSTM(
+        self.bilstm = KerasDropoutLSTM(
             input_size,
             config.num_word_lstm_units,
             batch_first=True,
             bidirectional=True,
-            dropout=config.recurrent_dropout if config.recurrent_dropout else 0,
+            recurrent_dropout=config.recurrent_dropout or 0.0,
         )
 
         self.dropout = nn.Dropout(config.dropout)
@@ -483,12 +503,12 @@ class BidLSTM_ChainCRF(BaseSequenceLabeler):
         input_size = config.word_embedding_size + self.char_encoder.output_size
 
         # Main BiLSTM
-        self.bilstm = nn.LSTM(
+        self.bilstm = KerasDropoutLSTM(
             input_size,
             config.num_word_lstm_units,
             batch_first=True,
             bidirectional=True,
-            dropout=config.recurrent_dropout if config.recurrent_dropout else 0,
+            recurrent_dropout=config.recurrent_dropout or 0.0,
         )
 
         self.dropout = nn.Dropout(config.dropout)
@@ -557,18 +577,18 @@ class BidLSTM_CNN(BaseSequenceLabeler):
         self.char_encoder = CharacterCNNEncoder(config.char_vocab_size, config.char_embedding_size)
 
         # Casing embedding
-        self.casing_embedding = nn.Embedding(config.case_vocab_size, config.case_embedding_size, padding_idx=0)
+        self.casing_embedding = keras_embedding(config.case_vocab_size, config.case_embedding_size)
 
         # Input size
         input_size = config.word_embedding_size + self.char_encoder.output_size + config.case_embedding_size
 
         # Main BiLSTM
-        self.bilstm = nn.LSTM(
+        self.bilstm = KerasDropoutLSTM(
             input_size,
             config.num_word_lstm_units,
             batch_first=True,
             bidirectional=True,
-            dropout=config.recurrent_dropout if config.recurrent_dropout else 0,
+            recurrent_dropout=config.recurrent_dropout or 0.0,
         )
 
         self.dropout = nn.Dropout(config.dropout)
@@ -644,12 +664,12 @@ class BidLSTM_CNN_CRF(BaseSequenceLabeler):
         input_size = config.word_embedding_size + self.char_encoder.output_size
 
         # Main BiLSTM
-        self.bilstm = nn.LSTM(
+        self.bilstm = KerasDropoutLSTM(
             input_size,
             config.num_word_lstm_units,
             batch_first=True,
             bidirectional=True,
-            dropout=config.recurrent_dropout if config.recurrent_dropout else 0,
+            recurrent_dropout=config.recurrent_dropout or 0.0,
         )
 
         self.dropout = nn.Dropout(config.dropout)
@@ -732,19 +752,19 @@ class BidGRU_CRF(BaseSequenceLabeler):
         input_size = config.word_embedding_size + self.char_encoder.output_size
 
         # Stack of 2 BiGRU layers
-        self.bigru1 = nn.GRU(
+        self.bigru1 = KerasDropoutGRU(
             input_size,
             config.num_word_lstm_units,
             batch_first=True,
             bidirectional=True,
-            dropout=config.recurrent_dropout if config.recurrent_dropout else 0,
+            recurrent_dropout=config.recurrent_dropout or 0.0,
         )
-        self.bigru2 = nn.GRU(
+        self.bigru2 = KerasDropoutGRU(
             config.num_word_lstm_units * 2,
             config.num_word_lstm_units,
             batch_first=True,
             bidirectional=True,
-            dropout=config.recurrent_dropout if config.recurrent_dropout else 0,
+            recurrent_dropout=config.recurrent_dropout or 0.0,
         )
 
         self.dropout = nn.Dropout(config.dropout)
@@ -827,7 +847,7 @@ class BidLSTM_CRF_FEATURES(BaseSequenceLabeler):
         # Features embedding
         num_features = len(config.features_indices) if config.features_indices else 1
         features_vocab_size = config.features_vocabulary_size * num_features + 1
-        self.features_embedding = nn.Embedding(features_vocab_size, config.features_embedding_size, padding_idx=0)
+        self.features_embedding = keras_embedding(features_vocab_size, config.features_embedding_size)
         self.features_lstm = nn.LSTM(
             config.features_embedding_size,
             config.features_lstm_units,
@@ -844,12 +864,12 @@ class BidLSTM_CRF_FEATURES(BaseSequenceLabeler):
         )
 
         # Main BiLSTM
-        self.bilstm = nn.LSTM(
+        self.bilstm = KerasDropoutLSTM(
             input_size,
             config.num_word_lstm_units,
             batch_first=True,
             bidirectional=True,
-            dropout=config.recurrent_dropout if config.recurrent_dropout else 0,
+            recurrent_dropout=config.recurrent_dropout or 0.0,
         )
 
         self.dropout = nn.Dropout(config.dropout)
@@ -1015,18 +1035,18 @@ class BidLSTM_CRF_CASING(BaseSequenceLabeler):
         )
 
         # Casing embedding
-        self.casing_embedding = nn.Embedding(config.case_vocab_size, config.case_embedding_size, padding_idx=0)
+        self.casing_embedding = keras_embedding(config.case_vocab_size, config.case_embedding_size)
 
         # Input size
         input_size = config.word_embedding_size + self.char_encoder.output_size + config.case_embedding_size
 
         # Main BiLSTM
-        self.bilstm = nn.LSTM(
+        self.bilstm = KerasDropoutLSTM(
             input_size,
             config.num_word_lstm_units,
             batch_first=True,
             bidirectional=True,
-            dropout=config.recurrent_dropout if config.recurrent_dropout else 0,
+            recurrent_dropout=config.recurrent_dropout or 0.0,
         )
 
         self.dropout = nn.Dropout(config.dropout)
@@ -1332,7 +1352,7 @@ class BERT_FEATURES(BaseSequenceLabeler):
         # Features embedding
         num_features = len(config.features_indices) if config.features_indices else 1
         features_vocab_size = config.features_vocabulary_size * num_features + 1
-        self.features_embedding = nn.Embedding(features_vocab_size, config.features_embedding_size, padding_idx=0)
+        self.features_embedding = keras_embedding(features_vocab_size, config.features_embedding_size)
         self.features_lstm = nn.LSTM(
             config.features_embedding_size,
             config.features_lstm_units,
@@ -1343,11 +1363,12 @@ class BERT_FEATURES(BaseSequenceLabeler):
         # Combined processing
         combined_size = hidden_size + config.features_lstm_units * 2 + nb_continuous_features(config)
 
-        self.bilstm = nn.LSTM(
+        self.bilstm = KerasDropoutLSTM(
             combined_size,
             config.num_word_lstm_units,
             batch_first=True,
             bidirectional=True,
+            recurrent_dropout=config.recurrent_dropout or 0.0,
         )
 
         self.dropout = nn.Dropout(config.dropout)
@@ -1439,7 +1460,7 @@ class BERT_CRF_FEATURES(BaseSequenceLabeler):
         # Features
         num_features = len(config.features_indices) if config.features_indices else 1
         features_vocab_size = config.features_vocabulary_size * num_features + 1
-        self.features_embedding = nn.Embedding(features_vocab_size, config.features_embedding_size, padding_idx=0)
+        self.features_embedding = keras_embedding(features_vocab_size, config.features_embedding_size)
         self.features_lstm = nn.LSTM(
             config.features_embedding_size,
             config.features_lstm_units,
@@ -1449,11 +1470,12 @@ class BERT_CRF_FEATURES(BaseSequenceLabeler):
 
         combined_size = hidden_size + config.features_lstm_units * 2 + nb_continuous_features(config)
 
-        self.bilstm = nn.LSTM(
+        self.bilstm = KerasDropoutLSTM(
             combined_size,
             config.num_word_lstm_units,
             batch_first=True,
             bidirectional=True,
+            recurrent_dropout=config.recurrent_dropout or 0.0,
         )
         self.dropout = nn.Dropout(config.dropout)
         self.dense = nn.Linear(config.num_word_lstm_units * 2, config.num_word_lstm_units)

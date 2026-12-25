@@ -10,8 +10,10 @@ from delft.sequenceLabelling.models import (
     BidLSTM_CRF,
     CharacterEncoder,
     get_token_mask,
+    grow_char_embeddings,
     run_masked_lstm,
 )
+from delft.utilities.recurrent import KerasDropoutGRU, KerasDropoutLSTM
 
 CHAR_VOCAB_SIZE = 10
 CHAR_EMBEDDING_SIZE = 4
@@ -134,6 +136,83 @@ class TestCharacterMaskZeroByArchitecture:
     ):
         model = MODEL_REGISTRY[architecture](get_model_config(architecture), ntags=NTAGS)
         assert model.char_encoder.mask_zero is expected_mask_zero
+
+
+class TestFeaturesEmbeddingInitialisation:
+    """The feature embeddings start like the Keras ones, uniform in [-0.05, 0.05]:
+    from the PyTorch default N(0, 1) the trained models ignored the layout features."""
+
+    @pytest.mark.parametrize("architecture", ["BidLSTM_CRF_FEATURES", "BidLSTM_ChainCRF_FEATURES"])
+    def test_should_start_in_the_keras_range(self, architecture):
+        torch.manual_seed(0)
+        model = MODEL_REGISTRY[architecture](get_model_config(architecture), ntags=NTAGS)
+        weights = model.features_embedding.weight
+        assert weights[1:].abs().max() <= 0.05
+        assert weights[1:].abs().max() > 0
+
+    @pytest.mark.parametrize("architecture", ["BidLSTM_CRF_FEATURES", "BidLSTM_ChainCRF_FEATURES"])
+    def test_should_keep_the_padding_row_at_zero(self, architecture):
+        model = MODEL_REGISTRY[architecture](get_model_config(architecture), ntags=NTAGS)
+        assert torch.count_nonzero(model.features_embedding.weight[0]) == 0
+        assert model.features_embedding.padding_idx == 0
+
+
+# the architectures with a character, or a casing, embedding
+CHARACTER_ARCHITECTURES = sorted(CHARACTER_MASK_ZERO_BY_ARCHITECTURE) + ["BidLSTM_CNN", "BidLSTM_CNN_CRF"]
+CASING_ARCHITECTURES = ["BidLSTM_CNN", "BidLSTM_CRF_CASING"]
+
+
+class TestCharacterAndCasingEmbeddingInitialisation:
+    """The character and casing embeddings start like the Keras ones, uniform in [-0.05, 0.05]:
+    from the PyTorch default N(0, 1) the trained reference segmenters could not do without
+    the word embeddings, and fused the references of PDFs whose words are glued together."""
+
+    @pytest.mark.parametrize("architecture", CHARACTER_ARCHITECTURES)
+    def test_should_start_the_character_embeddings_in_the_keras_range(self, architecture):
+        torch.manual_seed(0)
+        model = MODEL_REGISTRY[architecture](get_model_config(architecture), ntags=NTAGS)
+        weights = model.char_encoder.char_embeddings.weight
+        assert weights[1:].abs().max() <= 0.05
+        assert weights[1:].abs().max() > 0
+        assert torch.count_nonzero(weights[0]) == 0
+
+    @pytest.mark.parametrize("architecture", CASING_ARCHITECTURES)
+    def test_should_start_the_casing_embeddings_in_the_keras_range(self, architecture):
+        torch.manual_seed(0)
+        model = MODEL_REGISTRY[architecture](get_model_config(architecture), ntags=NTAGS)
+        weights = model.casing_embedding.weight
+        assert weights[1:].abs().max() <= 0.05
+        assert weights[1:].abs().max() > 0
+        assert torch.count_nonzero(weights[0]) == 0
+
+    def test_should_start_the_characters_added_by_incremental_training_in_the_keras_range(self):
+        torch.manual_seed(0)
+        model = MODEL_REGISTRY["BidLSTM_CRF"](get_model_config("BidLSTM_CRF"), ntags=NTAGS)
+        known = model.char_encoder.char_embeddings.weight.detach().clone()
+        grow_char_embeddings(model, CHAR_VOCAB_SIZE + 6)
+        weights = model.char_encoder.char_embeddings.weight
+        assert torch.equal(weights[:CHAR_VOCAB_SIZE], known)
+        assert weights[CHAR_VOCAB_SIZE:].abs().max() <= 0.05
+        assert weights[CHAR_VOCAB_SIZE:].abs().max() > 0
+
+
+class TestRecurrentDropout:
+    """The dropout of nn.LSTM and nn.GRU does nothing in a single layer: the models trained without one."""
+
+    @pytest.mark.parametrize("architecture", [name for name in MODEL_REGISTRY if name.startswith("Bid")])
+    def test_should_drop_the_recurrent_state_of_the_word_level_layers(self, architecture):
+        config = get_model_config(architecture)
+        config.recurrent_dropout = 0.5
+        config.features_indices = [0]
+        model = MODEL_REGISTRY[architecture](config, NTAGS)
+        layers = [
+            layer for name, layer in model.named_children() if isinstance(layer, nn.RNNBase) and name != "features_lstm"
+        ]
+        assert layers
+        for layer in layers:
+            assert isinstance(layer, (KerasDropoutGRU, KerasDropoutLSTM))
+            assert layer.recurrent_dropout == 0.5
+            assert layer.input_dropout == 0
 
 
 class TestGetTokenMask:
